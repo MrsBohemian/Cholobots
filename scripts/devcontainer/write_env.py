@@ -50,11 +50,17 @@ def managed_values(status: Mapping[str, str], environ: Mapping[str, str]) -> tup
                 f"warning: {name} is not set in the container "
                 f"(export {HOST_VARIABLE[name]} on the host); keeping the .env value"
             )
-    if not any(name in managed for name in AI_KEYS):
+    passed_ai_keys = [name for name in AI_KEYS if name in managed]
+    if not passed_ai_keys:
         warnings.append(
             "warning: neither AI_API_KEY nor OPENAI_API_KEY is set in the container "
             "(export one on the host); keeping the .env values"
         )
+    else:
+        # The host's AI keys are the source of truth: blank the one it did not pass,
+        # so a stale .env AI_API_KEY cannot outrank a newly passed OPENAI_API_KEY.
+        for name in AI_KEYS:
+            managed.setdefault(name, "")
     return managed, warnings
 
 
@@ -78,7 +84,7 @@ def merge_env(existing: str, values: Mapping[str, str]) -> str:
                 out.append(f"{key}={values[key]}")
             continue
         out.append(line)
-    missing = [key for key in MANAGED_ORDER if key in values and key not in seen]
+    missing = [key for key in MANAGED_ORDER if values.get(key) and key not in seen]
     if missing:
         if COMMENT not in out:
             out.append(COMMENT)

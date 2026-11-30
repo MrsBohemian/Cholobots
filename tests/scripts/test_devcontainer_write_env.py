@@ -120,6 +120,43 @@ def test_no_ai_warning_when_only_ai_key_is_set():
     assert warnings == []
 
 
+def test_passing_only_openai_key_blanks_a_stale_ai_key():
+    existing = "AI_API_KEY=sk-or-OLD\nOPENAI_API_KEY=sk-openai-OLD\n"
+    out = write_env.merge_env(existing, values({"DISCORD_TOKEN": "t", "OPENAI_API_KEY": "sk-openai-NEW"}))
+    assert out.splitlines()[:2] == ["AI_API_KEY=", "OPENAI_API_KEY=sk-openai-NEW"]
+    assert "sk-or-OLD" not in out
+
+
+def test_passing_only_ai_key_blanks_a_stale_openai_key():
+    existing = "OPENAI_API_KEY=sk-openai-OLD\n"
+    out = write_env.merge_env(existing, values({"DISCORD_TOKEN": "t", "AI_API_KEY": "sk-or-NEW"}))
+    assert "OPENAI_API_KEY=" in out.splitlines()
+    assert "sk-openai-OLD" not in out
+    assert "AI_API_KEY=sk-or-NEW" in out.splitlines()
+
+
+def test_blanked_ai_key_is_not_appended_when_absent():
+    out = write_env.merge_env("", values({"DISCORD_TOKEN": "t", "OPENAI_API_KEY": "k"}))
+    assert not any(line.startswith("AI_API_KEY") for line in out.splitlines())
+
+
+def test_neither_ai_key_passed_keeps_both_env_values():
+    existing = "AI_API_KEY=keep-or\nOPENAI_API_KEY=keep-openai\n"
+    out = write_env.merge_env(existing, values({"DISCORD_TOKEN": "t"}))
+    assert "AI_API_KEY=keep-or" in out.splitlines()
+    assert "OPENAI_API_KEY=keep-openai" in out.splitlines()
+
+
+def test_main_switch_from_ai_key_to_openai_key_leaves_only_the_new_key(tmp_path, monkeypatch, capsys):
+    target = tmp_path / ".env"
+    assert run_main(monkeypatch, target, STATUS_TEXT, {"DISCORD_TOKEN": "d", "AI_API_KEY": "sk-or-OLD"}) == 0
+    assert run_main(monkeypatch, target, STATUS_TEXT, {"DISCORD_TOKEN": "d", "OPENAI_API_KEY": "sk-openai-NEW"}) == 0
+    lines = target.read_text().splitlines()
+    assert "AI_API_KEY=" in lines
+    assert "OPENAI_API_KEY=sk-openai-NEW" in lines
+    assert "sk-or-OLD" not in target.read_text()
+
+
 def test_never_writes_pipeline_credentials():
     environ = {**PASSED, "TAIGA_PASSWORD": "pw", "GH_TOKEN": "ghp", "CHOLOBOTS_DEVCONTAINER": "1", "SUPABASE": "supabase"}
     out = write_env.merge_env("", values(environ))
