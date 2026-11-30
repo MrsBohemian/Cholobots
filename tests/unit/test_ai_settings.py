@@ -2,6 +2,7 @@
 # ABOUTME: resolve_ai_settings is pure; the client test imports config under a dummy environment.
 import ast
 import dataclasses
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from tests.ai_env import AI_ENV_NAMES
 
 CONFIG_PY = Path(__file__).resolve().parents[2] / "config.py"
+SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 
 INPUTS = (
     "api_key",
@@ -116,6 +118,25 @@ def test_reasoning_effort_accepts_every_documented_value(resolve, effort):
 
 def test_reasoning_effort_omit_means_no_parameter(resolve):
     assert resolve(api_key="k", summary_reasoning_effort="omit").summary_reasoning_effort is None
+
+
+@pytest.mark.parametrize("spelling, expected", [("Low", "low"), (" HIGH ", "high"), ("Omit", None)])
+def test_reasoning_effort_ignores_case_and_whitespace(resolve, spelling, expected):
+    settings = resolve(api_key="k", summary_reasoning_effort=spelling)
+    assert settings.summary_reasoning_effort == expected
+
+
+def test_preflight_accepts_exactly_the_reasoning_efforts_config_accepts(config_module):
+    config = config_module()
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    try:
+        import check_local_env
+    finally:
+        sys.path.remove(str(SCRIPTS_DIR))
+    assert set(check_local_env.REASONING_EFFORTS) == {
+        *config.REASONING_EFFORTS,
+        config.OMIT_REASONING_EFFORT,
+    }
 
 
 def test_invalid_reasoning_effort_raises_listing_allowed_values(resolve):

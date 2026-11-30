@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ABOUTME: Preflight for `make run`: refuses to start the bot unless .env points at the local Supabase stack.
-# ABOUTME: Also reports the empty secrets and bad channel id that would crash the bot at import or in on_ready.
+# ABOUTME: Also reports the empty secrets, bad channel id and reasoning effort that would crash the bot at startup.
 import argparse
 import os
 import sys
@@ -11,6 +11,9 @@ from urllib.parse import urlsplit
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 REQUIRED_SECRETS = ("DISCORD_TOKEN", "SUPABASE_SERVICE_ROLE_KEY")
 AI_KEY_PROBLEM = "AI_API_KEY (or OPENAI_API_KEY) is empty in .env"
+# config.py's REASONING_EFFORTS plus "omit"; this script cannot import config.py,
+# so tests/unit/test_ai_settings.py keeps the two lists equal.
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "omit")
 DEFAULT_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
@@ -58,6 +61,11 @@ def problems(env: Mapping[str, str]) -> list[str]:
             int(channel)
         except ValueError:
             found.append("TRANSPORTATION_CHANNEL_ID must be a whole number (use 0)")
+    effort = (env.get("AI_SUMMARY_REASONING_EFFORT") or "").strip()
+    if effort and effort.lower() not in REASONING_EFFORTS:
+        found.append(
+            f"AI_SUMMARY_REASONING_EFFORT={effort!r} is not one of: {', '.join(REASONING_EFFORTS)}"
+        )
     return found
 
 

@@ -16,6 +16,7 @@ SHELL_VARS = (
     "OPENAI_API_KEY",
     "AI_API_KEY",
     "TRANSPORTATION_CHANNEL_ID",
+    "AI_SUMMARY_REASONING_EFFORT",
 )
 
 
@@ -119,6 +120,19 @@ def test_problems_reports_non_integer_transportation_channel_id(value):
     found = check_local_env.problems(valid_env(TRANSPORTATION_CHANNEL_ID=value))
     assert len(found) == 1
     assert "TRANSPORTATION_CHANNEL_ID" in found[0]
+
+
+@pytest.mark.parametrize("value", ["bogus", "lowest", "0"])
+def test_problems_reports_unknown_reasoning_effort(value):
+    assert check_local_env.problems(valid_env(AI_SUMMARY_REASONING_EFFORT=value)) == [
+        f"AI_SUMMARY_REASONING_EFFORT={value!r} is not one of: "
+        "none, minimal, low, medium, high, xhigh, max, omit"
+    ]
+
+
+@pytest.mark.parametrize("value", ["low", "Low", " HIGH ", "omit", "", "  "])
+def test_reasoning_effort_valid_in_any_case_or_empty_is_fine(value):
+    assert check_local_env.problems(valid_env(AI_SUMMARY_REASONING_EFFORT=value)) == []
 
 
 def test_transportation_channel_id_integer_or_missing_is_fine():

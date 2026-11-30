@@ -54,7 +54,7 @@ def resolve_ai_settings(
 
     default_model = _clean(model) or DEFAULT_AI_MODEL
 
-    effort_name = _clean(summary_reasoning_effort)
+    effort_name = _clean(summary_reasoning_effort).lower()
     if not effort_name:
         effort: ReasoningEffort = DEFAULT_SUMMARY_REASONING_EFFORT
     elif effort_name == OMIT_REASONING_EFFORT:
