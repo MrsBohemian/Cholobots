@@ -9,6 +9,7 @@ from bots.metichebot import register_metiche, get_metiche
 from bots.guardabot import register_guard
 from bots.crudobot import register_crudo
 from bots.obijuan import setup_obijuan
+from bots.errors import handle_command_error
 
 from db.database import (
     init_guardabot_db,
@@ -74,18 +75,7 @@ async def on_message(message: discord.Message) -> None:
         command_name = content.split(maxsplit=1)[0] if content else ""
 
         if command_name in attachment_commands:
-            try:
-                await bot.process_commands(message)
-
-            except Exception as e:
-                print(f"[ATTACHMENT COMMAND ERROR] {e}")
-                traceback.print_exc()
-
-                await message.channel.send(
-                    "Simón... the attachment workflow broke, "
-                    "but the Cholobots stayed alive."
-                )
-
+            await bot.process_commands(message)
             return
 
         print(
@@ -110,11 +100,12 @@ async def on_message(message: discord.Message) -> None:
         print(f"[MESSAGE ERROR] {e}")
         traceback.print_exc()
 
-        await message.channel.send(
-            "Simón... something broke but the Cholobots stayed alive."
-        )
 
-        
+@bot.event
+async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
+    await handle_command_error(ctx, error)
+
+
 @bot.command(name="cholobots")
 async def cholobots(ctx: commands.Context) -> None:
     msg = """
@@ -146,6 +137,8 @@ async def cholobots(ctx: commands.Context) -> None:
     ...And if you're lucky, you get to meet Obi Juan Que Homie
         
     Type `!metichebot`, `!chismebot`, `!guardabot` or `!crudobot` to see what each one can do right now.
+
+    If something breaks, the bot tells you and gives you a ref code. Send that code to Jon.
     """
     await ctx.send(msg)
 

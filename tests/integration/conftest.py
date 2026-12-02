@@ -287,6 +287,13 @@ async def crudo_bot(bot_modules):
 
 
 @pytest_asyncio.fixture
+async def chisme_bot(bot_modules):
+    bot = fakes.make_bot()
+    bot_modules["chismebot"].register_chisme(bot)
+    return bot
+
+
+@pytest_asyncio.fixture
 async def guard_bot(bot_modules):
     bot = fakes.make_bot()
     bot_modules["guardabot"].register_guard(bot)
