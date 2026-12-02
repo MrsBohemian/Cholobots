@@ -1,8 +1,10 @@
 # ABOUTME: Reply builders, ref codes and logging for command and listener failures.
 # ABOUTME: Side-effect free (no config, supabase or bot imports) so tests import it directly.
+import difflib
 import secrets
 import sys
 import traceback
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from discord.ext import commands
@@ -155,3 +157,26 @@ def bad_argument_reply(owner: str, command: commands.Command, param: commands.Pa
     else:
         problem = f"I couldn't read the {label}."
     return f"{opener}\n{problem}\n  {usage_line(command)}"
+
+
+# 0.75 is the design value: it catches one-letter slips on 5+ letter names (mtody) without pairing unrelated short names.
+SUGGEST_CUTOFF = 0.75
+# Words Chismebot's session listener already answers, so a reply here would be a second one.
+LISTENER_WORDS = frozenset({"stop", "cancel"})
+
+
+def suggest_command(name: str, candidates: Iterable[str], cutoff: float = SUGGEST_CUTOFF) -> str | None:
+    matches = difflib.get_close_matches(name.lower(), list(candidates), n=1, cutoff=cutoff)
+    return matches[0] if matches else None
+
+
+def not_found_reply(name: str, all_commands: Mapping[str, commands.Command]) -> str | None:
+    if name.lower() in LISTENER_WORDS or not any(ch.isalpha() for ch in name):
+        return None
+    shown = _clip(name, 100)
+    match = suggest_command(name, all_commands)
+    if match is None:
+        voice = VOICES["cholobots"]
+        return f"{voice.name}: No conozco `!{shown}`. Run `!cholobots` to see who does what."
+    voice = VOICES[owner_of(all_commands[match])]
+    return f"{voice.name}: No conozco `!{shown}`. Did you mean `!{match}`?"

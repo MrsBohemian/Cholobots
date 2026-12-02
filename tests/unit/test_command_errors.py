@@ -242,3 +242,69 @@ def test_usage_overrides_name_real_commands():
 def test_internal_name_commands_have_an_override_with_example(name):
     usage, example = _errors().USAGE_OVERRIDES[name]
     assert usage and example.startswith(f"!{name} ")
+
+
+@pytest.mark.parametrize(
+    "typed, expected",
+    [("mtody", "mtoday"), ("Mtoday", "mtoday"), ("crudoclse", "crudoclose"), ("gadd", "gadd"), ("chsme", "chisme")],
+)
+def test_suggest_command_finds_close_typo(typed, expected):
+    names = command_names_in_source()
+    assert expected in names
+    assert _errors().suggest_command(typed, names) == expected
+
+
+def test_suggest_command_none_for_unrelated():
+    assert _errors().suggest_command("blah", command_names_in_source()) is None
+
+
+def test_no_real_command_suggests_a_different_real_command():
+    names = command_names_in_source()
+    for name in names:
+        assert _errors().suggest_command(name, names) == name
+
+
+def _fake_commands(**owners):
+    from discord.ext import commands
+
+    found = {}
+    for name, module in owners.items():
+        async def callback(ctx):
+            pass
+
+        callback.__module__ = f"bots.{module}"
+        found[name] = commands.Command(callback, name=name)
+    return found
+
+
+@pytest.mark.parametrize("typed", ["stop", "Stop", "CANCEL", "cancel"])
+def test_not_found_silent_for_listener_words(typed):
+    assert _errors().not_found_reply(typed, _fake_commands(mtoday="metichebot")) is None
+
+
+@pytest.mark.parametrize("typed", ["!", "100", "?!", ""])
+def test_not_found_silent_without_letters(typed):
+    assert _errors().not_found_reply(typed, _fake_commands(mtoday="metichebot")) is None
+
+
+def test_suggestion_uses_voice_of_suggested_bot():
+    errors = _errors()
+    text = errors.not_found_reply("mtody", _fake_commands(mtoday="metichebot", lead="chismebot"))
+    assert "No conozco `!mtody`" in text
+    assert "`!mtoday`" in text
+    assert text.startswith(errors.VOICES["metichebot"].name)
+    text = errors.not_found_reply("leed", _fake_commands(mtoday="metichebot", lead="chismebot"))
+    assert text.startswith(errors.VOICES["chismebot"].name)
+
+
+def test_no_match_points_to_cholobots_help():
+    errors = _errors()
+    text = errors.not_found_reply("blah", _fake_commands(mtoday="metichebot"))
+    assert text.startswith("Cholobots")
+    assert "No conozco `!blah`" in text
+    assert "`!cholobots`" in text
+
+
+def test_not_found_reply_clips_long_names():
+    text = _errors().not_found_reply("x" * 5000, _fake_commands(mtoday="metichebot"))
+    assert len(text) < 2000
