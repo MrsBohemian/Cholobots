@@ -7,6 +7,7 @@ import traceback
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+import discord
 from discord.ext import commands
 
 MAX_REPLY_CHARS = 1900
@@ -40,7 +41,10 @@ LISTENER_REPLIES = {
     "chisme": "Ay, that didn't save 😩 Your {noun} is still open. Send it again, or type `cancel`.",
     "metiche_time": "That time block didn't save, mijo. Your day is still running. Send it again so I log it.",
     "metiche_mdice": "That reason didn't save, mijo. Send the reason again so I log it.",
-    "crudo_receipt": "Couldn't save that receipt, it's still waiting for you. Reply SAVE to try again or CANCEL to drop it.",
+    "crudo_receipt": (
+        "Couldn't finish saving that receipt, and part of it may already be saved. "
+        "Check the project's receipts before you reply SAVE again, or reply CANCEL to drop it."
+    ),
 }
 
 
@@ -62,9 +66,19 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _inline(text: str, limit: int) -> str:
+    """Clip user text and drop backticks so it cannot close the inline-code span it is shown in."""
+    return _clip(text.replace("`", "'"), limit)
+
+
+def is_delivery_error(exc: BaseException) -> bool:
+    """True when a Discord send or edit failed, so the step's own work already completed."""
+    return isinstance(exc, discord.DiscordException)
+
+
 def failure_reply(owner: str, command_name: str, ref: str) -> str:
     voice = VOICES.get(owner, VOICES["cholobots"])
-    name = _clip(command_name, 100)
+    name = _inline(command_name, 100)
     return (
         f"{voice.failure_opener} I couldn't finish `!{name}`.\n"
         f"{SAFETY_LINE}\n"
@@ -92,7 +106,7 @@ def log_failure(
 
 async def safe_send(target, text: str, ref: str | None) -> None:
     try:
-        await target.send(_clip(text, MAX_REPLY_CHARS))
+        await target.send(_clip(text, MAX_REPLY_CHARS), allowed_mentions=discord.AllowedMentions.none())
     except Exception as send_exc:
         print(f"[ERROR REPLY FAILED ref={ref}] {send_exc!r}", file=sys.stderr, flush=True)
 
@@ -173,7 +187,7 @@ def suggest_command(name: str, candidates: Iterable[str], cutoff: float = SUGGES
 def not_found_reply(name: str, all_commands: Mapping[str, commands.Command]) -> str | None:
     if name.lower() in LISTENER_WORDS or not any(ch.isalpha() for ch in name):
         return None
-    shown = _clip(name, 100)
+    shown = _inline(name, 100)
     match = suggest_command(name, all_commands)
     if match is None:
         voice = VOICES["cholobots"]

@@ -92,7 +92,7 @@ import discord
 from discord.ext import commands
 from supabase import Client, PostgrestAPIResponse, create_client
 
-from bots.errors import listener_failure_reply, log_failure, new_ref, safe_send
+from bots.errors import is_delivery_error, listener_failure_reply, log_failure, new_ref, safe_send
 from db.database import (
     now_iso,
     insert_metiche_weekly,
@@ -2183,6 +2183,7 @@ def register_metiche(bot: commands.Bot):
         }
         session.blocks.append(block)
 
+        labor_failed = False
         if session.crudo_project_id and duration > 0:
             try:
                 insert_crudo_labor_entry(
@@ -2196,6 +2197,7 @@ def register_metiche(bot: commands.Bot):
                     notes=activity_text,
                 )
             except Exception as exc:
+                labor_failed = True
                 print(f"[CRUDO LABOR ERROR] {type(exc).__name__}: {exc}", flush=True)
         session.last_timestamp = now.isoformat()
 
@@ -2217,6 +2219,9 @@ def register_metiche(bot: commands.Bot):
             f"Total accounted today: {build_raw_time_payload(session)['total_label']}"
         )
                 
+        if labor_failed:
+            msg += "\n⚠️ The time is logged here, but it did not reach Crudobot's labor entries. Tell Jon so it gets added."
+
         if not push_result.get("ok"):
             msg += f"\nSaved, but dashboard push failed: {push_result.get('reason')}"
             
@@ -3976,7 +3981,9 @@ def register_metiche(bot: commands.Bot):
                     return
                 await log_raw_time_block(ctx, message.content, source="active_day")
             except Exception as exc:
-                vars(session).update(vars(snapshot))
+                # A failed Discord reply comes after labor and check-in were written; keep that accounting.
+                if not is_delivery_error(exc):
+                    vars(session).update(vars(snapshot))
                 ref = new_ref()
                 log_failure(
                     ref, "metichebot time block", message.author, message.author.id,
