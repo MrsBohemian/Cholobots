@@ -1136,7 +1136,9 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
 
             customer_name = customer.get("name", "Unknown customer")
             try:
-                removed, still_open = release_from_oven(project["contact_id"], project["id"])
+                removed, still_open = await asyncio.to_thread(
+                    release_from_oven, project["contact_id"], project["id"]
+                )
             except Exception as exc:
                 oven_line = (
                     f"⚠️ I couldn't take {customer_name} out of the Oven "
