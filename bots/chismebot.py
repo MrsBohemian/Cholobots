@@ -1,5 +1,6 @@
 import os
 import re
+import threading
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, TypedDict, cast
 from zoneinfo import ZoneInfo
@@ -248,25 +249,32 @@ def format_match_list(matches: List[Row]) -> str:
 # Journal helpers
 # ------------------------------------------------------------
 
+# ensure_journal is select-then-insert and chisme_journals has no unique constraint on
+# contact_id. Handlers called it on the event loop, where nothing interleaves; crudobot's
+# follow-up save now runs it in a worker thread, so the lookup and insert are serialised.
+_journal_lock = threading.Lock()
+
+
 def ensure_journal(contact_id: Any) -> Optional[Row]:
-    existing = response_rows(
-        supabase.table("chisme_journals")
-        .select("*")
-        .eq("contact_id", contact_id)
-        .limit(1)
-        .execute()
-    )
+    with _journal_lock:
+        existing = response_rows(
+            supabase.table("chisme_journals")
+            .select("*")
+            .eq("contact_id", contact_id)
+            .limit(1)
+            .execute()
+        )
 
-    if existing:
-        return existing[0]
+        if existing:
+            return existing[0]
 
-    rows = response_rows(
-        supabase.table("chisme_journals")
-        .insert({"contact_id": contact_id})
-        .execute()
-    )
+        rows = response_rows(
+            supabase.table("chisme_journals")
+            .insert({"contact_id": contact_id})
+            .execute()
+        )
 
-    return rows[0] if rows else None
+        return rows[0] if rows else None
 
 
 def get_journal(contact_id: Any, limit: int = 10) -> Tuple[Optional[Row], List[Row]]:
@@ -320,16 +328,13 @@ def synthesize_summary(contact: Row, note: str) -> str:
         return (existing + "\n" + note).strip()[:1800]
 
 
-def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_type: str = "chisme") -> Optional[Row]:
-    journal = ensure_journal(contact["id"])
-    if not journal:
-        return None
-
+def insert_journal_note(journal: Row, contact_id: Any, note: str, created_by: Optional[str] = None,
+                        note_type: str = "chisme") -> Optional[Row]:
     rows = response_rows(
         supabase.table("chisme_notes")
         .insert({
             "journal_id": journal["id"],
-            "contact_id": contact["id"],
+            "contact_id": contact_id,
             "note_date": today_date(),
             "note_type": note_type,
             "note_text": note,
@@ -337,6 +342,22 @@ def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_typ
         })
         .execute()
     )
+    return rows[0] if rows else None
+
+
+def insert_contact_note(contact_id: Any, note: str, created_by: Optional[str] = None,
+                        note_type: str = "chisme") -> Optional[Row]:
+    """Write one dated note into the contact's Chisme journal; touches nothing on the contact row."""
+    journal = ensure_journal(contact_id)
+    return insert_journal_note(journal, contact_id, note, created_by, note_type) if journal else None
+
+
+def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_type: str = "chisme") -> Optional[Row]:
+    journal = ensure_journal(contact["id"])
+    if not journal:
+        return None
+
+    row = insert_journal_note(journal, contact["id"], note, created_by, note_type)
 
     summary = synthesize_summary(contact, note)
     followup = extract_followup_date(note)
@@ -357,7 +378,7 @@ def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_typ
         updates["next_contact_date"] = followup
 
     supabase.table("chisme_contacts").update(updates).eq("id", contact["id"]).execute()
-    return rows[0] if rows else None
+    return row
 
 
 # ------------------------------------------------------------
