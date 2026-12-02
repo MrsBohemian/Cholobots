@@ -59,7 +59,7 @@ One account per seed person. List each Discord id next to the seed row it maps t
 - `RuntimeError: DISCORD_TOKEN is missing`: start the bot through the `dv export` subshell in section 5 (or set it in `.env`), and make sure `.env` has no empty `DISCORD_TOKEN=` line. `AI_API_KEY (or OPENAI_API_KEY) is missing`: set it in `.env` (`config.py`).
 - `make db-up` fails with `failed to parse environment file` / `unexpected character ... in variable name`: `.env` has a line with no `=`; delete it.
 - Supabase client errors at import: `SUPABASE_URL` or the key is empty. Chismebot, Guardabot and Crudobot create their client unguarded.
-- `ValueError` from an empty `TRANSPORTATION_CHANNEL_ID` ends `on_ready` early, so no pings. Use an integer (`0` if unused).
+- A non-integer or empty `TRANSPORTATION_CHANNEL_ID` makes Vueltabot fail to load (`[STARTUP ERROR] Vueltabot failed` in the log, no `!tengo`/`!vuelta` commands); the other personas and pings keep working. Use an integer (`0` if unused).
 - Commands ignored: the Message Content Intent is off.
 - A value you exported in the shell is ignored: `.env` wins (`load_dotenv(override=True)`).
 
