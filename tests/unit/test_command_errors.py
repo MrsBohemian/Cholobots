@@ -308,3 +308,156 @@ def test_no_match_points_to_cholobots_help():
 def test_not_found_reply_clips_long_names():
     text = _errors().not_found_reply("x" * 5000, _fake_commands(mtoday="metichebot"))
     assert len(text) < 2000
+
+
+class _FakeCtx:
+    def __init__(self, command=None, invoked_with="", all_commands=None, current_parameter=None, fail_send=False):
+        self.author = "Daniel"
+        self.channel = "leads"
+        self.command = command
+        self.invoked_with = invoked_with
+        self.cog = None
+        self.current_parameter = current_parameter
+        self.bot = type("FakeBot", (), {"all_commands": all_commands or {}})()
+        self._sink = _Sink(fail=fail_send)
+        self.sent = self._sink.sent
+
+    async def send(self, text):
+        await self._sink.send(text)
+
+
+def _person_command():
+    async def mdice(ctx, person: str, *, reason: str):
+        pass
+
+    mdice.__module__ = "bots.metichebot"
+    from discord.ext import commands
+
+    return commands.Command(mdice, name="mdice")
+
+
+def _amount_command():
+    async def accept(ctx, quest_id: str, accepted_price: float):
+        pass
+
+    accept.__module__ = "bots.obijuan"
+    from discord.ext import commands
+
+    return commands.Command(accept, name="accept")
+
+
+@pytest.mark.asyncio
+async def test_invoke_error_sends_one_failure_reply_and_logs_same_ref(capsys):
+    from discord.ext import commands
+
+    cmd = _person_command()
+    ctx = _FakeCtx(command=cmd)
+    boom = commands.CommandInvokeError(RuntimeError("secret supabase detail"))
+    await _errors().handle_command_error(ctx, boom)
+    assert len(ctx.sent) == 1
+    found = re.search(r"ref `([0-9a-f]{6})`", ctx.sent[0])
+    assert found is not None
+    ref = found.group(1)
+    err = capsys.readouterr().err
+    assert f"[COMMAND ERROR ref={ref}] !mdice" in err
+    assert "RuntimeError: secret supabase detail" in err
+    assert "secret supabase detail" not in ctx.sent[0]
+    assert _errors().VOICES["metichebot"].failure_opener in ctx.sent[0]
+
+
+@pytest.mark.asyncio
+async def test_missing_argument_sends_usage_without_ref_or_traceback(capsys):
+    from discord.ext import commands
+
+    cmd = _person_command()
+    ctx = _FakeCtx(command=cmd)
+    await _errors().handle_command_error(ctx, commands.MissingRequiredArgument(cmd.clean_params["person"]))
+    assert len(ctx.sent) == 1
+    assert "!mdice <person> <what they said>" in ctx.sent[0]
+    assert "ref" not in ctx.sent[0].lower()
+    err = capsys.readouterr().err
+    assert "[COMMAND USAGE] !mdice" in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.asyncio
+async def test_bad_argument_names_parameter(capsys):
+    from discord.ext import commands
+
+    cmd = _amount_command()
+    ctx = _FakeCtx(command=cmd, current_parameter=cmd.clean_params["accepted_price"])
+    await _errors().handle_command_error(ctx, commands.BadArgument("nope"))
+    assert len(ctx.sent) == 1
+    assert "price" in ctx.sent[0]
+    assert "!accept <quest> <price>" in ctx.sent[0]
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_other_user_input_errors_get_usage(capsys):
+    from discord.ext import commands
+
+    ctx = _FakeCtx(command=_person_command())
+    await _errors().handle_command_error(ctx, commands.UnexpectedQuoteError('"'))
+    assert len(ctx.sent) == 1
+    assert "!mdice" in ctx.sent[0]
+    assert "ref `" not in ctx.sent[0]
+
+
+@pytest.mark.asyncio
+async def test_command_not_found_suggests(capsys):
+    from discord.ext import commands
+
+    ctx = _FakeCtx(invoked_with="mtody", all_commands=_fake_commands(mtoday="metichebot"))
+    await _errors().handle_command_error(ctx, commands.CommandNotFound('Command "mtody" is not found'))
+    assert len(ctx.sent) == 1
+    assert "!mtoday" in ctx.sent[0]
+    assert "[COMMAND ERROR" not in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_command_not_found_for_listener_word_sends_nothing():
+    from discord.ext import commands
+
+    ctx = _FakeCtx(invoked_with="Stop", all_commands=_fake_commands(mtoday="metichebot"))
+    await _errors().handle_command_error(ctx, commands.CommandNotFound("x"))
+    assert ctx.sent == []
+
+
+@pytest.mark.asyncio
+async def test_command_with_own_error_handler_sends_nothing(capsys):
+    from discord.ext import commands
+
+    cmd = _person_command()
+
+    @cmd.error
+    async def own_handler(ctx, error):
+        pass
+
+    ctx = _FakeCtx(command=cmd)
+    await _errors().handle_command_error(ctx, commands.CommandInvokeError(RuntimeError("x")))
+    assert ctx.sent == []
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.asyncio
+async def test_send_failure_is_logged_not_raised(capsys):
+    from discord.ext import commands
+
+    ctx = _FakeCtx(command=_person_command(), fail_send=True)
+    await _errors().handle_command_error(ctx, commands.CommandInvokeError(RuntimeError("x")))
+    err = capsys.readouterr().err
+    assert "[ERROR REPLY FAILED" in err
+
+
+@pytest.mark.asyncio
+async def test_handler_never_raises_on_unexpected_context(capsys):
+    from discord.ext import commands
+
+    class Broken:
+        @property
+        def command(self):
+            raise AttributeError("ctx exploded")
+
+    await _errors().handle_command_error(Broken(), commands.CommandInvokeError(RuntimeError("x")))
+    assert "[HANDLER ERROR" in capsys.readouterr().err
