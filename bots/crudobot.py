@@ -137,15 +137,18 @@ def number(value: Any) -> float:
         return 0.0
 
 
-_MONEY_INPUT = re.compile(r"(?:\d{1,10}(?:\.\d{1,2})?|\.\d{1,2})")
+_MONEY_INPUT = re.compile(r"\$?(?:(?:\d{1,10}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?|\.\d{1,2})")
 
 
 def parse_money_input(raw: str) -> Optional[float]:
     """Reads a typed dollar amount like `1250`, `$1,250.00` or `.5`; None when it is not one."""
-    text = (raw or "").replace("$", "").replace(",", "").strip()
+    text = (raw or "").strip()
     if not _MONEY_INPUT.fullmatch(text):
         return None
-    return round(float(text), 2)
+    digits = text.replace("$", "").replace(",", "")
+    if len(digits.split(".")[0]) > 10:
+        return None
+    return round(float(digits), 2)
 
 
 def parse_followup_date(raw: str) -> Optional[str]:

@@ -17,6 +17,7 @@ def test_parse_money_input_reads_plain_and_formatted_amounts(crudobot, raw, expe
 
 @pytest.mark.parametrize("raw", [
     "abc", "1,25o", "", "-5", "nan", "inf", "1e3", "12.345", "12345678901", "$", ".",
+    "1,25", "12$34", "$$0", "1,2345", "1,000,000,000,000",
 ])
 def test_parse_money_input_rejects_unreadable_text(crudobot, raw):
     assert crudobot.parse_money_input(raw) is None
