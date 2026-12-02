@@ -320,16 +320,13 @@ def synthesize_summary(contact: Row, note: str) -> str:
         return (existing + "\n" + note).strip()[:1800]
 
 
-def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_type: str = "chisme") -> Optional[Row]:
-    journal = ensure_journal(contact["id"])
-    if not journal:
-        return None
-
+def insert_journal_note(journal: Row, contact_id: Any, note: str, created_by: Optional[str] = None,
+                        note_type: str = "chisme") -> Optional[Row]:
     rows = response_rows(
         supabase.table("chisme_notes")
         .insert({
             "journal_id": journal["id"],
-            "contact_id": contact["id"],
+            "contact_id": contact_id,
             "note_date": today_date(),
             "note_type": note_type,
             "note_text": note,
@@ -337,6 +334,22 @@ def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_typ
         })
         .execute()
     )
+    return rows[0] if rows else None
+
+
+def insert_contact_note(contact_id: Any, note: str, created_by: Optional[str] = None,
+                        note_type: str = "chisme") -> Optional[Row]:
+    """Write one dated note into the contact's Chisme journal; touches nothing on the contact row."""
+    journal = ensure_journal(contact_id)
+    return insert_journal_note(journal, contact_id, note, created_by, note_type) if journal else None
+
+
+def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_type: str = "chisme") -> Optional[Row]:
+    journal = ensure_journal(contact["id"])
+    if not journal:
+        return None
+
+    row = insert_journal_note(journal, contact["id"], note, created_by, note_type)
 
     summary = synthesize_summary(contact, note)
     followup = extract_followup_date(note)
@@ -357,7 +370,7 @@ def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_typ
         updates["next_contact_date"] = followup
 
     supabase.table("chisme_contacts").update(updates).eq("id", contact["id"]).execute()
-    return rows[0] if rows else None
+    return row
 
 
 # ------------------------------------------------------------

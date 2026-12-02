@@ -14,6 +14,7 @@ import discord
 from discord.ext import commands
 from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionUserMessageParam
 from openai.types.shared_params import ResponseFormatJSONSchema
+from bots.chismebot import insert_contact_note
 from config import AI_SETTINGS, client
 from supabase import create_client
 
@@ -998,16 +999,22 @@ def save_customer_followup(project: Dict[str, Any], notes: str) -> None:
     }).eq("id", project["id"]).execute()
 
 
-def save_future_customer_followup(contact_id: str, note: str, followup_date: Optional[str] = None) -> None:
-    payload = {
-        "next_action": note.strip(),
-        "chisme_summary": note.strip(),
-        "updated_at": now_iso(),
-    }
+def save_future_customer_followup(contact_id: str, note: str, followup_date: Optional[str] = None,
+                                  created_by: Optional[str] = None, project_name: str = "") -> None:
+    """Hand a closeout follow-up to Chisme: next action and date on the card, the text as a dated note.
+
+    Never touches chisme_summary; that is Chismebot's synthesized history of the customer."""
+    text = note.strip()
+    payload: Dict[str, Any] = {"next_action": text, "updated_at": now_iso()}
     if followup_date:
         payload["next_followup_date"] = followup_date
         payload["next_contact_date"] = followup_date
     supabase.table("chisme_contacts").update(payload).eq("id", contact_id).execute()
+
+    source = f"Crudobot closeout ({project_name})" if project_name else "Crudobot closeout"
+    when = f" Follow up {followup_date}." if followup_date else ""
+    insert_contact_note(contact_id, f"{source} follow-up: {text}{when}",
+                        created_by=created_by, note_type="crudo_followup")
 
 
 def close_crudo_project(project_id: str, closeout_notes: str = ""):
@@ -1131,6 +1138,9 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 "What future work or follow-up should Chisme remember? "
                 "Example: `Possible second origami chair for Christmas family visit`"
             )
+            if not note.strip():
+                await ctx.send("No follow-up saved.")
+                continue
             # "" means `skip`: save the follow-up with no date. None means `back` or too many bad dates.
             followup_date = await ask_until_valid(
                 ctx, bot,
@@ -1142,7 +1152,10 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 await ctx.send("No follow-up saved.")
                 continue
             try:
-                save_future_customer_followup(project["contact_id"], note, followup_date or None)
+                await asyncio.to_thread(
+                    save_future_customer_followup, project["contact_id"], note, followup_date or None,
+                    str(ctx.author), project.get("project_name") or "",
+                )
             except Exception as exc:
                 await ctx.send(f"Could not send that to Chisme: `{type(exc).__name__}: {exc}`")
                 continue
