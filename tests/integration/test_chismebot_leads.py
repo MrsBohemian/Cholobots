@@ -239,3 +239,73 @@ async def test_failed_capture_save_blocks_switching_commands(chismebot, chisme_b
     assert "kept it open" in str(ctx.channel.sent[-1])
     assert chismebot.lead_sessions[AUTHOR_ID] is session
     assert AUTHOR_ID not in chismebot.lead_processing_sessions
+
+
+async def test_idle_capture_is_offered_for_processing_again(chismebot, chisme_bot, ctx, db):
+    await chisme_bot.get_command("lead").callback(ctx, raw="walked away probe")
+    chismebot.lead_sessions[AUTHOR_ID]["touched_at"] -= chismebot.CAPTURE_IDLE_SECONDS + 1
+
+    assert [r for r in chismebot.get_unprocessed_leads() if r["raw_notes"] == "walked away probe"]
+
+
+async def test_capture_insert_retry_reuses_the_row(chismebot, db):
+    session = {"notes": ["retry probe"], "started_at": "2031-01-15T10:00:00"}
+    chismebot.save_lead_capture(session, "tester")
+    session.pop("lead_saved")  # the answer to the first insert was lost, so the session never learned it landed
+
+    session["notes"].append("more")
+    chismebot.save_lead_capture(session, "tester")
+
+    rows = _rows(db, "chisme_leads", captured_by="tester")
+    assert [r["raw_notes"] for r in rows] == ["retry probe\nmore"]
+    assert rows[0]["id"] == session["lead_id"]
+
+
+async def test_link_retry_after_copy_without_link_does_not_duplicate(chismebot, db, factories):
+    card = factories.chisme_contact("Chisme Probe Kilo")
+    lead = factories.chisme_lead(raw_notes="shed door", status="unprocessed")
+    chismebot.add_note(card, "Lead notes:\nshed door", created_by="tester", note_type="lead")  # copied, link failed
+
+    chismebot.link_lead_to_contact(lead, card)
+
+    assert len(_rows(db, "chisme_notes", contact_id=card["id"])) == 1
+    assert _rows(db, "chisme_leads", id=lead["id"])[0]["contact_id"] == card["id"]
+
+
+async def test_note_retry_after_lead_write_failed_does_not_duplicate_card_note(chismebot, db, factories, monkeypatch):
+    card = factories.chisme_contact("Chisme Probe Lima")
+    lead = factories.chisme_lead(raw_notes="deck", status="unprocessed", contact_id=card["id"])
+    real = chismebot.append_lead_note
+    with monkeypatch.context() as broken:
+        def boom(*a, **k):
+            raise RuntimeError("timeout")
+        broken.setattr(chismebot, "append_lead_note", boom)
+        with pytest.raises(RuntimeError):
+            chismebot.record_lead_note(lead, "called back", "Contact outcome")
+    assert chismebot.append_lead_note is real
+
+    chismebot.record_lead_note(lead, "called back", "Contact outcome")
+
+    assert len(_rows(db, "chisme_notes", contact_id=card["id"], note_type="lead")) == 1
+    assert "called back" in _rows(db, "chisme_leads", id=lead["id"])[0]["raw_notes"]
+
+
+async def test_concurrent_note_writes_share_one_journal(chismebot, db, factories):
+    from concurrent.futures import ThreadPoolExecutor
+
+    card = factories.chisme_contact("Chisme Probe Mike")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(lambda i: chismebot.ensure_journal(card["id"]), range(6)))
+
+    assert len(_rows(db, "chisme_journals", contact_id=card["id"])) == 1
+
+
+async def test_concurrent_callback_promotion_makes_one_opportunity(chismebot, db, factories):
+    from concurrent.futures import ThreadPoolExecutor
+
+    card = factories.chisme_contact("Chisme Probe November")
+    lead = factories.chisme_lead(raw_notes="callback probe", status="unprocessed", contact_id=card["id"])
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda i: chismebot.promote_lead_to_opportunity(chismebot.get_lead_by_id(lead["id"]), "Callback"), range(4)))
+
+    assert len(_rows(db, "chisme_opportunities", lead_id=lead["id"])) == 1
