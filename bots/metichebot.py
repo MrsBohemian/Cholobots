@@ -803,6 +803,9 @@ async def record_time_block(
     }
     block.update(extra or {})
     session.blocks.append(block)
+    # Advance the marker before yielding: the session is shared by channel, so an overlapping
+    # message must not close the same interval again and double-insert labor.
+    session.last_timestamp = now.isoformat()
 
     if session.crudo_project_id and duration > 0:
         try:
@@ -820,7 +823,6 @@ async def record_time_block(
             )
         except Exception as exc:
             print(f"[CRUDO LABOR ERROR] {type(exc).__name__}: {exc}", flush=True)
-    session.last_timestamp = now.isoformat()
     return block
 
 
@@ -2298,7 +2300,8 @@ def register_metiche(bot: commands.Bot):
         )
         duration = block["duration_minutes"]
 
-        insert_metiche_checkin({
+        # SQLite write and the urllib dashboard push block; keep them off the event loop.
+        await asyncio.to_thread(insert_metiche_checkin, {
             "ts": now_iso(),
             "discord_user": str(ctx.author),
             "channel_id": str(ctx.channel.id),
@@ -2308,7 +2311,9 @@ def register_metiche(bot: commands.Bot):
             "energy": None,
         })
 
-        push_result = metiche.push_task_summary_json(build_raw_time_payload(session))
+        push_result = await asyncio.to_thread(
+            metiche.push_task_summary_json, build_raw_time_payload(session)
+        )
 
         msg = (
             f"⏱️ Logged {minutes_to_label(duration)} on {session.active_task or 'unassigned focus'}\n"
