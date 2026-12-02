@@ -205,6 +205,25 @@ async def test_orphaned_ping_in_unknown_channel_is_stopped(metiche_bot, bot_modu
     assert _row(db, row["id"])["status"] == "stopped"
 
 
+async def test_stop_does_not_disable_schedule_rearmed_while_in_flight(metiche_bot, bot_modules, db, monkeypatch):
+    row = _schedule(db, "Heaven", HEAVEN_ID)
+    channel = _channel(metiche_bot, monkeypatch)
+    metichebot = bot_modules["metichebot"]
+    # The tick fetched the row, then a new !mtoday re-armed it (upsert resets next_ping_at).
+    rearmed = db.table("metiche_ping_schedules").update(
+        {"next_ping_at": (DEFAULT_NOW + timedelta(minutes=15)).isoformat()}
+    ).eq("id", row["id"]).execute().data[0]
+    monkeypatch.setattr(metichebot, "fetch_due_pings", lambda now: [row])
+
+    await _tick(metiche_bot, bot_modules)
+
+    after = _row(db, row["id"])
+    assert after["status"] == "active"
+    assert after["is_on"] is True
+    assert after["next_ping_at"] == rearmed["next_ping_at"]
+    assert channel.sent == []
+
+
 async def test_mengine_still_prompts_when_ping_stop_fails(
     metiche_bot, bot_modules, make_ctx, script_replies, monkeypatch
 ):

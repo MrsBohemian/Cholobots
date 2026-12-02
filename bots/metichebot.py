@@ -1198,10 +1198,16 @@ async def stop_ping_schedules_off_loop(channel_id: int, person: Optional[str] = 
     return True
 
 
-def stop_ping_schedule_by_id(ping_id: str) -> None:
+def stop_ping_schedule_by_id(ping_id: str, next_ping_at: Optional[str] = None) -> bool:
+    """Stop one schedule row; True when a row was actually stopped.
+
+    With next_ping_at, only the row version that was fetched is stopped: a
+    concurrent !mtoday/!mping upsert re-arms the row with a new next_ping_at, and
+    that fresh schedule must not be disabled by a stale stop.
+    """
     if supabase is None:
-        return
-    (
+        return False
+    query = (
         supabase.table("metiche_ping_schedules")
         .update({
             "status": "stopped",
@@ -1209,8 +1215,10 @@ def stop_ping_schedule_by_id(ping_id: str) -> None:
             "updated_at": local_now().isoformat(),
         })
         .eq("id", ping_id)
-        .execute()
     )
+    if next_ping_at is not None:
+        query = query.eq("next_ping_at", next_ping_at)
+    return bool(response_rows(query.execute()))
 
 
 DEFAULT_PING_PROMPT = "¿Qué onda? What changed since the last time marker?"
@@ -1867,8 +1875,12 @@ class MeticheManager:
                     # Stop by row id: a legacy row with no person would make a
                     # per-person stop a channel-wide one. Stop it even when the
                     # channel is gone, so it is not fetched again every tick.
-                    await asyncio.to_thread(stop_ping_schedule_by_id, ping["id"])
-                    if channel:
+                    stopped = await asyncio.to_thread(
+                        stop_ping_schedule_by_id, ping["id"], ping.get("next_ping_at")
+                    )
+                    # Not stopped means the row was re-armed while we waited
+                    # (a new session): leave it, and do not tell its owner to restart.
+                    if stopped and channel:
                         await cast(discord.abc.Messageable, channel).send(
                             format_orphaned_ping_notice(ping)
                         )
