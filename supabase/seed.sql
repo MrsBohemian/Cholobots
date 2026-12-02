@@ -8,8 +8,8 @@
 --
 -- Shape rules: explicit column lists, ids from the table defaults, foreign keys resolved by
 -- subselect on seeded natural keys, "today" and "this Monday" computed in America/Chicago.
--- There is no profiles table yet: any test account reaches Metichebot as UNKNOWN:<id>,
--- which reads the `heaven` calendar key, so the daily_tasks below use it.
+-- The daily_tasks below use the `heaven` calendar key, which the dashboards read. There is no
+-- profiles table yet: test accounts reach Metichebot as UNKNOWN:<id> and get their own key.
 
 -- Chismebot ---------------------------------------------------------------------------
 insert into public.chisme_contacts
