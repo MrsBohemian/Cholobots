@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 from datetime import date, datetime, timedelta
@@ -561,14 +562,60 @@ async def advance_hotlist_customer(ctx: commands.Context, lookup: str, step: str
         f"Stage: {stage['stage']}"
     )
     
-def clear_user_sessions(user_id: int) -> List[str]:
+LEAD_CAPTURE_DISCARDED = "Lead capture thrown away"
+LEAD_CAPTURE_SAVE_FAILED = (
+    "I couldn't save that to the Lead Inbox right now — your notes are still with me, "
+    "type `done` to try again."
+)
+UNLINKED_LEAD_REPLY = (
+    "📇 This lead isn't linked to a customer card yet. Pick **2** to match or create one first, "
+    "so the notes land on their card."
+)
+
+
+def cancel_reply(cleared: List[str]) -> str:
+    if not cleared:
+        return "👍 Nothing active to cancel."
+    if LEAD_CAPTURE_DISCARDED in cleared:
+        return "👍 Workflow cancelled.\n\n🗑️ Lead capture thrown away."
+    return "👍 Workflow cancelled.\n\nNothing was deleted. You can pick it back up later."
+
+
+def close_lead_capture(session: Session, discard: bool) -> bool:
+    """End a lead capture: delete its inbox row when discarding, else leave it ready to process.
+
+    Returns True when a saved capture was deleted.
+    """
+    lead_id = session.get("lead_id")
+    try:
+        if discard:
+            if lead_id:
+                deleted = response_rows(
+                    supabase.table("chisme_leads").delete().eq("id", lead_id).eq("status", "unprocessed").execute()
+                )
+                return bool(deleted)
+            return False
+        if any(n.strip() for n in session.get("notes", [])):
+            save_lead_capture(session, session.get("captured_by") or "", done=True)
+    except Exception as exc:
+        print(f"[chismebot] closing lead capture {lead_id} failed: {exc}")
+    return False
+
+
+def clear_user_sessions(user_id: int, discard_lead_capture: bool = False) -> List[str]:
+    """Drop every Chismebot flow for this user.
+
+    A lead capture in progress stays in the Lead Inbox unless discard_lead_capture is set (an explicit cancel).
+    """
     cleared = []
 
     if lead_processing_sessions.pop(user_id, None):
         cleared.append("Lead processing")
 
-    if lead_sessions.pop(user_id, None):
-        cleared.append("Lead capture")
+    lead_session = lead_sessions.pop(user_id, None)
+    if lead_session:
+        discarded = close_lead_capture(lead_session, discard_lead_capture)
+        cleared.append(LEAD_CAPTURE_DISCARDED if discarded else "Lead capture")
 
     if chisme_sessions.pop(user_id, None):
         cleared.append("Chisme")
@@ -612,6 +659,50 @@ def get_lead_by_id(lead_id: Any):
     return rows[0] if rows else None
 
 
+def get_contact_by_id(contact_id: Any) -> Optional[Row]:
+    rows = response_rows(supabase.table("chisme_contacts").select("*").eq("id", contact_id).limit(1).execute())
+    return rows[0] if rows else None
+
+
+def link_lead_to_contact(lead: Row, contact: Row, created_by: Optional[str] = None) -> Row:
+    """Set the lead's contact and put everything captured so far on that customer's card."""
+    supabase.table("chisme_leads").update({"contact_id": contact["id"], "updated_at": now_iso()}).eq("id", lead["id"]).execute()
+    raw = (lead.get("raw_notes") or "").strip()
+    if raw:
+        add_note(contact, f"Lead notes:\n{raw}", created_by=created_by or lead.get("captured_by"), note_type="lead")
+    return get_lead_by_id(lead["id"]) or lead
+
+
+def save_lead_capture(session: Session, captured_by: str, done: bool = False) -> Optional[Row]:
+    """Write a !lead capture to the Lead Inbox: insert the row on the first note, update it after that."""
+    notes = [n.strip() for n in session.get("notes", []) if n.strip()]
+    payload = {
+        "raw_notes": "\n".join(notes),
+        "next_action": "Process lead" if done else "Capture in progress",
+        "updated_at": now_iso(),
+    }
+    lead_id = session.get("lead_id")
+    if lead_id:
+        rows = response_rows(supabase.table("chisme_leads").update(payload).eq("id", lead_id).execute())
+        if rows:
+            return rows[0]
+        session.pop("lead_id", None)
+    rows = response_rows(
+        supabase.table("chisme_leads")
+        .insert({
+            **payload,
+            "captured_at": session.get("started_at") or now_iso(),
+            "captured_by": captured_by,
+            "status": "unprocessed",
+        })
+        .execute()
+    )
+    if not rows:
+        return None
+    session["lead_id"] = rows[0]["id"]
+    return rows[0]
+
+
 def append_lead_note(lead: Row, note: str, label: str = "Processing note") -> str:
     existing = (lead.get("raw_notes") or "").strip()
     stamp = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d %H:%M")
@@ -622,6 +713,40 @@ def append_lead_note(lead: Row, note: str, label: str = "Processing note") -> st
         "updated_at": now_iso(),
     }).eq("id", lead["id"]).execute()
     return combined
+
+
+def record_lead_note(lead: Row, note: str, label: str, created_by: Optional[str] = None) -> str:
+    """Append to the lead's raw notes and, when the lead has a customer card, add the same note there."""
+    combined = append_lead_note(lead, note, label)
+    contact = get_contact_by_id(lead["contact_id"]) if lead.get("contact_id") else None
+    if contact:
+        add_note(contact, f"{label}: {note.strip()}", created_by=created_by, note_type="lead")
+    return combined
+
+
+async def link_lead_in_session(channel: Messageable, lead: Row, contact: Row, author: object) -> Optional[Row]:
+    """Link a lead to a card from the Lead Inbox flow; None when the link itself did not save."""
+    try:
+        return await asyncio.to_thread(link_lead_to_contact, lead, contact, str(author))
+    except Exception as exc:
+        print(f"[chismebot] linking lead {lead.get('id')} to contact {contact.get('id')} failed: {exc}")
+    try:
+        refreshed = await asyncio.to_thread(get_lead_by_id, lead["id"])
+    except Exception:
+        refreshed = None
+    if refreshed and refreshed.get("contact_id") == contact["id"]:
+        await channel.send("📇 Lead linked, but I couldn't copy the notes to the card.")
+        return refreshed
+    await channel.send("📇 I couldn't link this lead to that card right now. Pick **2** again in a minute.")
+    return None
+
+
+async def record_lead_note_in_session(channel: Messageable, lead: Row, note: str, label: str, author: object) -> None:
+    try:
+        await asyncio.to_thread(record_lead_note, lead, note, label, str(author))
+    except Exception as exc:
+        print(f"[chismebot] saving {label} note on lead {lead.get('id')} failed: {exc}")
+        await channel.send("📝 Ojo: I couldn't save that note on the lead and its customer card.")
 
 
 def lead_preview(lead: Row, limit: int = 120) -> str:
@@ -674,13 +799,9 @@ def try_link_lead_to_existing_contact(lead: Row) -> Row:
         return lead
 
     contact = next(iter(unique.values()))
-    supabase.table("chisme_leads").update({
-        "contact_id": contact["id"],
-        "updated_at": now_iso(),
-    }).eq("id", lead["id"]).execute()
-
-    refreshed = get_lead_by_id(lead["id"])
-    return refreshed or lead
+    # The match query selects only a few columns; add_note needs the full card (summary included).
+    contact_row = get_contact_by_id(contact["id"])
+    return link_lead_to_contact(lead, contact_row or contact)
 
 
 def sync_lead_callback_to_contact(lead: Row) -> Row:
@@ -707,6 +828,8 @@ def promote_lead_to_opportunity(lead: Optional[Row], label: str = "Lead opportun
     if not lead:
         return None
     lead=sync_lead_callback_to_contact(try_link_lead_to_existing_contact(lead))
+    if not lead.get("contact_id"):
+        return None
     existing=response_rows(supabase.table("chisme_opportunities").select("*").eq("lead_id",lead["id"]).limit(1).execute())
     payload={"contact_id":lead.get("contact_id"),"scope_notes":lead.get("raw_notes") or "","next_action":lead.get("next_action"),"callback_date":lead.get("callback_date"),"status":"open","updated_at":now_iso()}
     if existing:
@@ -806,7 +929,7 @@ def register_chisme(bot: commands.Bot) -> None:
     @bot.command(name="leads")
     async def leads(ctx):
         clear_user_sessions(ctx.author.id)
-        auto_promote_callback_leads()
+        await asyncio.to_thread(auto_promote_callback_leads)
         rows = get_unprocessed_leads()
         if not rows:
             await ctx.send("📥 **Lead Inbox is clear.** No unprocessed leads.")
@@ -822,19 +945,29 @@ def register_chisme(bot: commands.Bot) -> None:
     async def lead(ctx, *, raw=""):
         clear_user_sessions(ctx.author.id)
         notes = [raw.strip()] if raw.strip() else []
-        lead_sessions[ctx.author.id] = {"notes": notes, "started_at": now_iso()}
+        session: Session = {"notes": notes, "started_at": now_iso(), "captured_by": str(ctx.author)}
+        lead_sessions[ctx.author.id] = session
 
         if notes:
+            try:
+                saved = await asyncio.to_thread(save_lead_capture, session, str(ctx.author))
+            except Exception as exc:
+                print(f"[chismebot] saving lead capture failed: {exc}")
+                saved = None
             await ctx.send(
                 "📥 **Lead capture started.**\n"
-                "First note captured. Keep sending anything else you learn.\n\n"
-                "Type `done` to save the lead or `cancel` to throw it away."
+                "First note captured. Keep sending anything else you learn.\n"
+                "Every note is saved to the Lead Inbox as you send it.\n\n"
+                "Type `done` when you're finished or `cancel` to throw it away."
             )
+            if not saved:
+                await ctx.send(LEAD_CAPTURE_SAVE_FAILED)
         else:
             await ctx.send(
                 "📥 **Lead capture started.**\n"
                 "Send me whatever you know — job notes, name, phone, source, event, "
-                "or even just what you need to remember.\n\n"
+                "or even just what you need to remember.\n"
+                "Every note is saved to the Lead Inbox as you send it.\n\n"
                 "Keep sending messages. Type `done` when you're finished or `cancel` to throw it away."
             )
 
@@ -1215,14 +1348,8 @@ def register_chisme(bot: commands.Bot) -> None:
 
     @bot.command(name="cancel")
     async def cancel_workflow(ctx):
-        cleared = clear_user_sessions(ctx.author.id)
-        if cleared:
-            await ctx.send(
-                "👍 Workflow cancelled.\n\n"
-                "Nothing was deleted. You can pick it back up later."
-            )
-        else:
-            await ctx.send("👍 Nothing active to cancel.")
+        cleared = clear_user_sessions(ctx.author.id, discard_lead_capture=True)
+        await ctx.send(cancel_reply(cleared))
 
     @bot.listen("on_message")
     async def handle_cremove_session(message):
@@ -1232,15 +1359,8 @@ def register_chisme(bot: commands.Bot) -> None:
         content = message.content.strip()
     
         if content.lower() in {"cancel", "!cancel", "stop", "!stop", "nevermind", "never mind"}:
-            cleared = clear_user_sessions(message.author.id)
-    
-            if cleared:
-                await message.channel.send(
-                    "👍 Workflow cancelled.\n\n"
-                    "Nothing was deleted. You can pick it back up later."
-                )
-            else:
-                await message.channel.send("👍 Nothing active to cancel.")
+            cleared = clear_user_sessions(message.author.id, discard_lead_capture=True)
+            await message.channel.send(cancel_reply(cleared))
     
             return
     
@@ -1272,7 +1392,7 @@ def register_chisme(bot: commands.Bot) -> None:
                     return
                 processing_session["lead_id"] = lead["id"]
                 processing_session["step"] = "lead_menu"
-                await send_long(message.channel, lead_menu_text(lead))
+                await send_long(message.channel, await asyncio.to_thread(lead_menu_text, lead))
                 return
 
             lead = get_lead_by_id(processing_session.get("lead_id"))
@@ -1282,6 +1402,11 @@ def register_chisme(bot: commands.Bot) -> None:
                 return
 
             if step == "lead_menu":
+                if content in {"1", "3", "4", "5", "6"}:
+                    lead = await asyncio.to_thread(try_link_lead_to_existing_contact, lead)
+                    if not lead.get("contact_id"):
+                        await message.channel.send(UNLINKED_LEAD_REPLY)
+                        return
                 if content == "1":
                     processing_session["step"] = "contact_outcome"
                     await message.channel.send("📞 What happened when you contacted them? Tell me the outcome and what needs to happen next.")
@@ -1330,7 +1455,7 @@ def register_chisme(bot: commands.Bot) -> None:
                 return
 
             if step == "contact_outcome":
-                append_lead_note(lead, content, "Contact outcome")
+                await record_lead_note_in_session(message.channel, lead, content, "Contact outcome", message.author)
 
                 # Contacting the lead completes intake. Keep the history, but
                 # remove it from the active Lead Inbox. Do not create an
@@ -1362,11 +1487,14 @@ def register_chisme(bot: commands.Bot) -> None:
                     return
                 if len(matches) == 1:
                     contact=matches[0]
-                    supabase.table("chisme_leads").update({"contact_id":contact["id"],"updated_at":now_iso()}).eq("id",lead["id"]).execute()
-                    append_lead_note(lead,f"Linked to Rolodex customer: {contact.get('name')}","Customer")
+                    linked = await link_lead_in_session(message.channel, lead, contact, message.author)
                     processing_session["step"]="lead_menu"
+                    if linked is None:
+                        await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead)); return
+                    lead = linked
+                    append_lead_note(lead,f"Linked to Rolodex customer: {contact.get('name')}","Customer")
                     await message.channel.send(f"📇 Lead linked to **{contact.get('name')}**.")
-                    await send_long(message.channel,lead_menu_text(get_lead_by_id(lead["id"])))
+                    await send_long(message.channel,await asyncio.to_thread(lead_menu_text, get_lead_by_id(lead["id"])))
                     return
                 processing_session["step"]="customer_choose"; processing_session["customer_matches"]=matches
                 lines=["I found multiple possible customer cards:",""]
@@ -1380,7 +1508,7 @@ def register_chisme(bot: commands.Bot) -> None:
                 if content == "2":
                     processing_session["step"]="customer_lookup"; await message.channel.send("Type a customer name or phone number:"); return
                 if content == "3":
-                    processing_session["step"]="lead_menu"; await send_long(message.channel,lead_menu_text(lead)); return
+                    processing_session["step"]="lead_menu"; await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead)); return
                 await message.channel.send("Reply with 1, 2, or 3."); return
 
             if step == "customer_choose":
@@ -1390,13 +1518,16 @@ def register_chisme(bot: commands.Bot) -> None:
                 matches=processing_session.get("customer_matches") or []; index=int(content)-1
                 if index<0 or index>=len(matches): await message.channel.send("That customer number isn't in the list."); return
                 contact=matches[index]
-                supabase.table("chisme_leads").update({"contact_id":contact["id"],"updated_at":now_iso()}).eq("id",lead["id"]).execute()
-                lead=get_lead_by_id(lead["id"])
+                linked = await link_lead_in_session(message.channel, lead, contact, message.author)
+                if linked is None:
+                    processing_session["step"]="lead_menu"; processing_session.pop("customer_matches",None)
+                    await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead)); return
+                lead = linked
                 sync_lead_callback_to_contact(lead)
                 append_lead_note(lead,f"Linked to Rolodex customer: {contact.get('name')}","Customer")
                 processing_session["step"]="lead_menu"; processing_session.pop("customer_matches",None)
                 await message.channel.send(f"📇 Lead linked to **{contact.get('name')}**.")
-                await send_long(message.channel,lead_menu_text(get_lead_by_id(lead["id"])))
+                await send_long(message.channel,await asyncio.to_thread(lead_menu_text, get_lead_by_id(lead["id"])))
                 return
 
             if step == "new_customer":
@@ -1419,17 +1550,20 @@ def register_chisme(bot: commands.Bot) -> None:
                     supabase.table("chisme_contacts").update(updates).eq("id",contact["id"]).execute()
                     refreshed=response_rows(supabase.table("chisme_contacts").select("*").eq("id",contact["id"]).limit(1).execute())
                     if refreshed: contact=refreshed[0]
-                supabase.table("chisme_leads").update({"contact_id":contact["id"],"updated_at":now_iso()}).eq("id",lead["id"]).execute()
-                lead=get_lead_by_id(lead["id"])
+                linked = await link_lead_in_session(message.channel, lead, contact, message.author)
+                if linked is None:
+                    processing_session["step"]="lead_menu"
+                    await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead)); return
+                lead = linked
                 sync_lead_callback_to_contact(lead)
                 append_lead_note(lead,f"Linked to Rolodex customer: {contact.get('name')}","Customer")
                 processing_session["step"]="lead_menu"
                 await message.channel.send(f"📇 Customer card linked: **{contact.get('name')}**.")
-                await send_long(message.channel,lead_menu_text(get_lead_by_id(lead["id"])))
+                await send_long(message.channel,await asyncio.to_thread(lead_menu_text, get_lead_by_id(lead["id"])))
                 return
 
             if step == "schedule_note":
-                append_lead_note(lead,content,"Scheduling")
+                await record_lead_note_in_session(message.channel, lead, content, "Scheduling", message.author)
                 supabase.table("chisme_leads").update({"next_action":content[:500],"updated_at":now_iso()}).eq("id",lead["id"]).execute()
                 opportunity=promote_lead_to_opportunity(get_lead_by_id(lead["id"]),"Scheduling / estimate")
                 lead_processing_sessions.pop(message.author.id,None)
@@ -1437,7 +1571,7 @@ def register_chisme(bot: commands.Bot) -> None:
                 return
 
             if step == "research_task":
-                append_lead_note(lead,content,"Research")
+                await record_lead_note_in_session(message.channel, lead, content, "Research", message.author)
                 supabase.table("chisme_leads").update({"next_action":f"Research: {content}"[:500],"updated_at":now_iso()}).eq("id",lead["id"]).execute()
                 opportunity=promote_lead_to_opportunity(get_lead_by_id(lead["id"]),"Research follow-up")
                 lead_processing_sessions.pop(message.author.id,None)
@@ -1445,7 +1579,7 @@ def register_chisme(bot: commands.Bot) -> None:
                 return
 
             if step == "network_task":
-                append_lead_note(lead,content,"Network / subcontractor")
+                await record_lead_note_in_session(message.channel, lead, content, "Network / subcontractor", message.author)
                 supabase.table("chisme_leads").update({"next_action":f"Follow up with network: {content}"[:500],"updated_at":now_iso()}).eq("id",lead["id"]).execute()
                 opportunity=promote_lead_to_opportunity(get_lead_by_id(lead["id"]),"Network / subcontractor follow-up")
                 lead_processing_sessions.pop(message.author.id,None)
@@ -1453,9 +1587,9 @@ def register_chisme(bot: commands.Bot) -> None:
                 return
 
             if step == "waiting_note":
-                lead=try_link_lead_to_existing_contact(lead)
+                lead=await asyncio.to_thread(try_link_lead_to_existing_contact, lead)
                 callback=parse_followup_response(content)
-                append_lead_note(lead,content,"Waiting")
+                await record_lead_note_in_session(message.channel, lead, content, "Waiting", message.author)
                 payload={"next_action":f"Waiting: {content}"[:500],"updated_at":now_iso()}
                 if callback:
                     payload["callback_date"]=callback
@@ -1476,8 +1610,9 @@ def register_chisme(bot: commands.Bot) -> None:
                 return
 
             if step == "add_lead_note":
-                append_lead_note(lead,content); processing_session["step"]="lead_menu"
-                await message.channel.send("📝 Note added."); await send_long(message.channel,lead_menu_text(get_lead_by_id(lead["id"]))); return
+                await record_lead_note_in_session(message.channel, lead, content, "Processing note", message.author)
+                processing_session["step"]="lead_menu"
+                await message.channel.send("📝 Note added."); await send_long(message.channel,await asyncio.to_thread(lead_menu_text, get_lead_by_id(lead["id"]))); return
 
             if step == "close_reason":
                 reason_map={"1":"Not responding / went cold","2":"Customer no longer interested","3":"Not a fit for Handley Man","4":"Duplicate","5":"Already handled elsewhere"}
@@ -1509,37 +1644,38 @@ def register_chisme(bot: commands.Bot) -> None:
                     )
                     return
 
-                raw_notes = "\n".join(notes)
-                rows = response_rows(
-                    supabase.table("chisme_leads")
-                    .insert({
-                        "raw_notes": raw_notes,
-                        "captured_at": lead_session.get("started_at") or now_iso(),
-                        "captured_by": str(message.author),
-                        "status": "unprocessed",
-                        "next_action": "Process lead",
-                        "updated_at": now_iso(),
-                    })
-                    .execute()
-                )
+                try:
+                    saved = await asyncio.to_thread(save_lead_capture, lead_session, str(message.author), True)
+                except Exception as exc:
+                    print(f"[chismebot] saving lead capture failed: {exc}")
+                    saved = None
+
+                if not saved:
+                    await message.channel.send(LEAD_CAPTURE_SAVE_FAILED)
+                    return
 
                 lead_sessions.pop(message.author.id, None)
+                await message.channel.send(
+                    f"📥 **Lead saved.**\n"
+                    f"{len(notes)} note{'s' if len(notes) != 1 else ''} captured.\n"
+                    "Status: **Unprocessed**\n"
+                    "Next: Process lead."
+                )
+                return
 
-                if rows:
-                    await message.channel.send(
-                        f"📥 **Lead saved.**\n"
-                        f"{len(notes)} note{'s' if len(notes) != 1 else ''} captured.\n"
-                        "Status: **Unprocessed**\n"
-                        "Next: Process lead."
-                    )
-                else:
-                    await message.channel.send(
-                        "I tried to save that lead, but Supabase didn't return a saved row."
-                    )
+            if not content:
                 return
 
             lead_session.setdefault("notes", []).append(content)
             count = len(lead_session["notes"])
+            try:
+                saved = await asyncio.to_thread(save_lead_capture, lead_session, str(message.author))
+            except Exception as exc:
+                print(f"[chismebot] saving lead capture failed: {exc}")
+                saved = None
+            if not saved:
+                await message.channel.send(LEAD_CAPTURE_SAVE_FAILED)
+                return
             await message.channel.send(
                 f"📝 Added to lead capture ({count} note{'s' if count != 1 else ''}). "
                 "Keep going, or type `done`."
