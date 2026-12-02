@@ -1,3 +1,4 @@
+import math
 import os
 import re
 from datetime import datetime
@@ -62,6 +63,14 @@ def parse_cells(cell_text: str) -> List[str]:
 def get_arg(text: str, key: str, default: Any = None) -> Any:
     match = re.search(rf"\b{re.escape(key)}:(\S+)", text, flags=re.IGNORECASE)
     return match.group(1).strip() if match else default
+
+
+def parse_qty(text: str) -> float:
+    """Reads `qty:` (default 1); raises ValueError for text that is not a finite number."""
+    qty = float(get_arg(text, "qty", 1))
+    if not math.isfinite(qty):
+        raise ValueError(f"qty is not a finite number: {qty}")
+    return qty
 
 
 def remove_arg_tokens(text: str) -> str:
@@ -245,7 +254,7 @@ def register_guard(bot: commands.Bot) -> None:
             return
 
         try:
-            qty = float(get_arg(text, "qty", 1))
+            qty = parse_qty(text)
         except ValueError:
             await ctx.send("`qty:` needs to be a number.")
             return
@@ -297,7 +306,7 @@ def register_guard(bot: commands.Bot) -> None:
             return
 
         try:
-            qty = float(get_arg(text, "qty", 1))
+            qty = parse_qty(text)
         except ValueError:
             await ctx.send("`qty:` needs to be a number.")
             return
@@ -332,7 +341,7 @@ def register_guard(bot: commands.Bot) -> None:
             return
 
         try:
-            qty = float(get_arg(text, "qty", 1))
+            qty = parse_qty(text)
         except ValueError:
             await ctx.send("`qty:` needs to be a number.")
             return
