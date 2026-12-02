@@ -15,7 +15,7 @@ status, type, severity, priority or tag in Taiga, update this file (and the targ
 | Agent account | `slave1-codex` (user id 20) |
 | Escalation owner | Jon Roberts (user id 13) |
 | Product owner, upstream repo owner | Heaven Handley (user id 22; full name in Taiga is spelled `Heavan Handly`) |
-| Milestones (sprints) | none yet |
+| Milestones (sprints) | in use since 2026-12-01; names and dates live in Taiga |
 
 Every MCP call passes `project=39`. Every REST script defaults to project 39.
 
@@ -117,6 +117,12 @@ read-modify-write. `get_issue` / `get_story` return tags as `[name, color]` pair
 
 The two merge tags are defined in `.claude/skills/shared/merge-side-effects.md`.
 
+**Kind** (every epic and story; one or both): `product` (an outcome Heaven can see: a command,
+message, dashboard or workflow) and `technical` (how it is built: reliability, schema, pipeline,
+tooling, evaluation spikes). An item that is genuinely both carries both. Bugs do not take a kind
+tag; their surface tag below plays that role (`product` is product, `devx`/`pipeline`/`ci` are
+technical). The wiki `home` page and the `roadmap` page are organised by the same split.
+
 **Surface** (exactly one per bug): `product` (a bot command or dashboard behaviour; add every
 per-bot tag that applies alongside it, or none with a triage comment saying no bot could be
 determined), `devx` (local setup, venv, env vars, Supabase local stack, seeding), `pipeline`
@@ -135,29 +141,20 @@ surface tag" applies only to `product`, `devx`, `pipeline` and `ci`.
 `multi-business`, `help-text`, `closeout`, `receipts`, `leads`, `pings`, `time-tracking`,
 `startup`, `openai`. Reuse an existing topic tag before coining a new one.
 
-## Epics and wiki
+## Epics, milestones and wiki
 
-| Epic | Subject |
+Work items (epics, stories, issues, milestones) are not listed here: Taiga is the source of truth
+for work planning, and skills resolve refs at runtime. The human view of epic order, phases and
+dependencies is the wiki page `roadmap`; `home` indexes every wiki page.
+
+Wiki slugs that skills look up by name:
+
+| Slug | Role |
 |---|---|
-| #2 | Assessment baseline (2026-11-06) |
-| #3 | Multi-business isolation |
-| #46 | Developer experience (local Supabase, migrations, tests, CI) |
-| #59 | Natural-language entry point |
-| #60 | Wearable notification MVP |
-| #61 | Website to Discord onboarding |
-| #62 | Quarterly guild quest |
-| #63 | Punch lists |
-
-Stories are #21 to #64, issues #1 to #57 at the time of writing. Key infrastructure stories:
-#31 test Discord server and env, #33 pinning and lint, #34 unit tests, #35 CI, #36 manual test
-scripts, #47 local Supabase stack, #48 seed fixtures, #51 integration harness.
-
-Wiki slugs: `home`, `deep-dive-metichebot`, `deep-dive-chismebot-guardabot`,
-`deep-dive-crudobot-obijuan-vueltabot`, `deep-dive-mobile`, `repo-hygiene-2026-11-06`, and
-`cross-project-execution-order`: the roadmap page (sections `## Dependency Diagram` and
-`## Cross-project dependency register`) that `roadmap-wiki-update` appends to and the overseer
-reads for its advisory. It is looked up by slug in project 39; this repo writes only `cholobots#N`
-nodes, and refs in any other namespace are recorded as unknown and never looked up.
+| `home` | index of every wiki page, grouped product / technical; link every new page from it |
+| `roadmap` | human roadmap: phases, epic order, dependencies, definition of done |
+| `cross-project-execution-order` | machine-maintained dependency page (sections `## Dependency Diagram` and `## Cross-project dependency register`) that `roadmap-wiki-update` appends to and the overseer reads; this repo writes only `cholobots#N` nodes, refs in other namespaces are recorded as unknown and never looked up |
+| `spike-<ref>-<goal>` | a research spike's deliverable, written by `research-spike` |
 
 ## Access route 1: MCP tools (`taiga-py`, workflow server)
 
