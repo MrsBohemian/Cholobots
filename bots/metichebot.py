@@ -92,7 +92,7 @@ import discord
 from discord.ext import commands
 from supabase import Client, PostgrestAPIResponse, create_client
 
-from bots.errors import listener_failure_reply, log_failure, new_ref, safe_send
+from bots.errors import is_delivery_error, listener_failure_reply, log_failure, new_ref, safe_send
 from db.database import (
     now_iso,
     insert_metiche_weekly,
@@ -802,11 +802,13 @@ async def record_time_block(
     source: str,
     extra: Optional[Dict[str, Any]] = None,
     task_scoped: bool = True,
+    labor_errors: Optional[List[Exception]] = None,
 ) -> Dict[str, Any]:
     """Close the segment since session.last_timestamp: append the block, write Crudo labor, advance the marker.
 
     task_scoped=False writes the labor row against the linked project with no task, so time that
     was not spent on the planned task (drift) does not count toward that task's minutes.
+    A failed labor write is printed and, when labor_errors is given, appended to it so the caller can warn.
     """
     duration = max(0, int((now - parse_iso(session.last_timestamp)).total_seconds() // 60))
     block: Dict[str, Any] = {
@@ -845,6 +847,8 @@ async def record_time_block(
             )
         except Exception as exc:
             print(f"[CRUDO LABOR ERROR] {type(exc).__name__}: {exc}", flush=True)
+            if labor_errors is not None:
+                labor_errors.append(exc)
     return block
 
 
@@ -2330,6 +2334,7 @@ def register_metiche(bot: commands.Bot):
             return None
 
         now = local_now()
+        labor_errors: List[Exception] = []
         # Every segment closed while drifting is project time, not time on the planned task.
         block = await record_time_block(
             session,
@@ -2337,8 +2342,10 @@ def register_metiche(bot: commands.Bot):
             activity_text,
             source,
             task_scoped=task_scoped and session.current_state != "drift",
+            labor_errors=labor_errors,
         )
         duration = block["duration_minutes"]
+        labor_failed = bool(labor_errors)
 
         # SQLite write and the urllib dashboard push block; keep them off the event loop.
         await asyncio.to_thread(insert_metiche_checkin, {
@@ -2361,6 +2368,9 @@ def register_metiche(bot: commands.Bot):
             f"Total accounted today: {build_raw_time_payload(session)['total_label']}"
         )
                 
+        if labor_failed:
+            msg += "\n⚠️ The time is logged here, but it did not reach Crudobot's labor entries. Tell Jon so it gets added."
+
         if not push_result.get("ok"):
             msg += f"\nSaved, but dashboard push failed: {push_result.get('reason')}"
             
@@ -4131,7 +4141,9 @@ def register_metiche(bot: commands.Bot):
                     return
                 await log_raw_time_block(ctx, message.content, source="active_day")
             except Exception as exc:
-                vars(session).update(vars(snapshot))
+                # A failed Discord reply comes after labor and check-in were written; keep that accounting.
+                if not is_delivery_error(exc):
+                    vars(session).update(vars(snapshot))
                 ref = new_ref()
                 log_failure(
                     ref, "metichebot time block", message.author, message.author.id,

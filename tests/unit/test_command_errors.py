@@ -120,7 +120,7 @@ class _Sink:
         self.sent = []
         self.fail = fail
 
-    async def send(self, text):
+    async def send(self, text, **kwargs):
         if self.fail:
             raise RuntimeError("discord 500")
         self.sent.append(text)
@@ -322,7 +322,7 @@ class _FakeCtx:
         self._sink = _Sink(fail=fail_send)
         self.sent = self._sink.sent
 
-    async def send(self, text):
+    async def send(self, text, **kwargs):
         await self._sink.send(text)
 
 
@@ -462,3 +462,39 @@ async def test_handler_never_raises_on_unexpected_context(capsys):
 
     await _errors().handle_command_error(Broken(), commands.CommandInvokeError(RuntimeError("x")))
     assert "[HANDLER ERROR" in capsys.readouterr().err
+
+
+def test_not_found_reply_cannot_close_the_inline_code_span():
+    text = _errors().not_found_reply("x`@everyone", _fake_commands(mtoday="metichebot"))
+    assert "`!x'@everyone`" in text
+
+
+def test_failure_reply_cannot_close_the_inline_code_span():
+    assert "`!x'@everyone`" in _errors().failure_reply("metichebot", "x`@everyone", "abcdef")
+
+
+@pytest.mark.asyncio
+async def test_safe_send_disables_mentions():
+    class _KwSink:
+        def __init__(self):
+            self.kwargs: dict = {}
+
+        async def send(self, text, **kwargs):
+            self.kwargs = kwargs
+
+    sink = _KwSink()
+    await _errors().safe_send(sink, "hola", None)
+    assert sink.kwargs["allowed_mentions"].everyone is False
+
+
+def test_receipt_failure_reply_warns_of_a_partial_save():
+    text = _errors().listener_failure_reply("crudo_receipt", "abcdef")
+    assert "may already be saved" in text and "Check" in text
+
+
+def test_is_delivery_error_only_for_discord_failures():
+    import discord
+
+    errors = _errors()
+    assert errors.is_delivery_error(discord.DiscordException("send failed"))
+    assert not errors.is_delivery_error(RuntimeError("supabase down"))

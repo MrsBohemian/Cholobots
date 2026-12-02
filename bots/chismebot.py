@@ -16,7 +16,7 @@ from discord.ext import commands
 from openai import omit
 from postgrest.exceptions import APIError
 
-from bots.errors import listener_failure_reply, log_failure, new_ref, safe_send
+from bots.errors import is_delivery_error, listener_failure_reply, log_failure, new_ref, safe_send
 from config import AI_SETTINGS, client
 from bots import clock
 from supabase import PostgrestAPIResponse, create_client
@@ -1528,7 +1528,10 @@ def register_chisme(bot: commands.Bot) -> None:
         try:
             await _chisme_session_step(message)
         except Exception as exc:
-            restore_user_sessions(message.author.id, snapshot)
+            # A failed Discord reply or menu refresh happens after the step saved and advanced the session;
+            # rolling back then would let a resend append the same note twice.
+            if not is_delivery_error(exc):
+                restore_user_sessions(message.author.id, snapshot)
             ref = new_ref()
             log_failure(
                 ref, "chismebot session listener", message.author, message.author.id,
