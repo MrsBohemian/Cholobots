@@ -175,3 +175,22 @@ def test_promote_lead_to_opportunity_creates_once_and_syncs_callback(chismebot, 
 
     assert again["id"] == opp["id"]
     assert len(_rows(db, "chisme_opportunities", lead_id=lead["id"])) == 1
+
+
+def test_insert_contact_note_leaves_contact_untouched(chismebot, db, factories):
+    contact = factories.chisme_contact(
+        "Chisme Probe Followup", chisme_summary="Repeat client", updated_at="2030-12-01T09:00:00",
+    )
+
+    note = chismebot.insert_contact_note(contact["id"], "Second chair", created_by="tester", note_type="crudo_followup")
+
+    journal = _rows(db, "chisme_journals", contact_id=contact["id"])[0]
+    assert note["journal_id"] == journal["id"]
+    assert note["note_type"] == "crudo_followup"
+    assert note["note_text"] == "Second chair"
+    assert note["note_date"] == TODAY
+    assert note["created_by"] == "tester"
+    row = _rows(db, "chisme_contacts", id=contact["id"])[0]
+    assert row["chisme_summary"] == "Repeat client"
+    assert row["last_contact_date"] == contact["last_contact_date"]
+    assert row["updated_at"] == contact["updated_at"]

@@ -153,3 +153,105 @@ async def test_closeout_followup_back_saves_nothing(crudo_bot, make_ctx, script_
     assert "No follow-up saved." in ctx.sent_text
     contact = db.table("chisme_contacts").select("next_action").eq("id", project["contact_id"]).execute().data[0]
     assert contact["next_action"] != "Second chair"
+
+
+FOLLOWUP_TODAY = "2031-01-15"
+SUMMARY = "Repeat client, two dogs"
+
+
+@pytest.fixture
+def chisme_today(bot_modules, monkeypatch):
+    # Chismebot stamps note_date with naive local date.today(); pin it so nothing reads the wall clock.
+    monkeypatch.setattr(bot_modules["chismebot"], "today_date", lambda: FOLLOWUP_TODAY)
+
+
+def _followup_project(factories, **contact_fields):
+    contact = factories.chisme_contact("Test Deck Rail 51 Contact", chisme_summary=SUMMARY, **contact_fields)
+    return factories.crudo_project(
+        name="Test Deck Rail 51", status="active", contact_id=contact["id"],
+        tasks_completed=2, actual_minutes=30,
+    )
+
+
+def _contact_row(db, project):
+    return db.table("chisme_contacts").select("*").eq("id", project["contact_id"]).execute().data[0]
+
+
+def _followup_notes(db, project):
+    return (
+        db.table("chisme_notes").select("*")
+        .eq("contact_id", project["contact_id"]).eq("note_type", "crudo_followup")
+        .execute().data
+    )
+
+
+async def test_closeout_future_followup_keeps_chisme_summary(
+        crudo_bot, make_ctx, script_replies, factories, db, chisme_today):
+    project = _followup_project(factories)
+
+    unused, _ = await _run_crudoclose(
+        crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
+        ["done", "5", "Second origami chair for Christmas", "2031-02-01", "7"],
+    )
+
+    assert unused == []
+    contact = _contact_row(db, project)
+    assert contact["chisme_summary"] == SUMMARY
+    assert contact["next_action"] == "Second origami chair for Christmas"
+    assert contact["next_followup_date"] == "2031-02-01"
+    assert contact["next_contact_date"] == "2031-02-01"
+
+
+async def test_closeout_future_followup_adds_dated_note(
+        crudo_bot, make_ctx, script_replies, factories, db, chisme_today):
+    project = _followup_project(factories)
+
+    await _run_crudoclose(
+        crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
+        ["done", "5", "Second origami chair for Christmas", "2031-02-01", "7"],
+    )
+
+    notes = _followup_notes(db, project)
+    assert len(notes) == 1
+    note = notes[0]
+    journal = db.table("chisme_journals").select("id").eq("contact_id", project["contact_id"]).execute().data
+    assert note["journal_id"] is not None
+    assert note["journal_id"] == journal[0]["id"]
+    assert note["note_date"] == FOLLOWUP_TODAY
+    assert "Second origami chair for Christmas" in note["note_text"]
+    assert "Test Deck Rail 51" in note["note_text"]
+    assert "2031-02-01" in note["note_text"]
+    assert note["created_by"]
+
+
+async def test_closeout_future_followup_skip_date_keeps_dates(
+        crudo_bot, make_ctx, script_replies, factories, db, chisme_today):
+    project = _followup_project(factories, next_followup_date="2031-03-01")
+
+    unused, _ = await _run_crudoclose(
+        crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
+        ["done", "5", "Second origami chair for Christmas", "skip", "7"],
+    )
+
+    assert unused == []
+    contact = _contact_row(db, project)
+    assert contact["chisme_summary"] == SUMMARY
+    assert contact["next_followup_date"] == "2031-03-01"
+    notes = _followup_notes(db, project)
+    assert len(notes) == 1
+    assert "Follow up" not in notes[0]["note_text"]
+
+
+async def test_closeout_future_followup_blank_note_saves_nothing(
+        crudo_bot, make_ctx, script_replies, factories, db, chisme_today):
+    project = _followup_project(factories, next_action="Call about the gate")
+
+    unused, ctx = await _run_crudoclose(
+        crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
+        ["done", "5", "", "7"],
+    )
+
+    assert unused == []
+    assert "No follow-up saved." in ctx.sent_text
+    assert _contact_row(db, project)["next_action"] == "Call about the gate"
+    assert _followup_notes(db, project) == []
