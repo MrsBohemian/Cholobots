@@ -119,7 +119,11 @@ function getNextFourDates() {
   for (let i = 0; i < 4; i++) {
     const d = new Date(today);
     d.setDate(today.getDate() + i);
-    dates.push(d.toISOString().slice(0, 10));
+    dates.push([
+      d.getFullYear(),
+      String(d.getMonth() + 1).padStart(2, "0"),
+      String(d.getDate()).padStart(2, "0")
+    ].join("-"));
   }
 
   return dates;
