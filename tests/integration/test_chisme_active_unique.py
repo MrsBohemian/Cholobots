@@ -87,3 +87,16 @@ def test_set_active_keeps_the_existing_row(chismebot, db, factories):
     assert second["created_at"] == first["created_at"]
     assert second["active_reason"] == "second"
     assert second["burner_position"] == 3
+
+
+def test_set_active_updates_the_row_another_writer_inserted_first(chismebot, db, factories, monkeypatch):
+    # Another bot process inserts between set_active's lookup and its insert.
+    contact = factories.chisme_contact("Oven Race Probe")
+    db.table("chisme_active").insert({"contact_id": contact["id"], "active_reason": "other writer"}).execute()
+    monkeypatch.setattr(chismebot, "response_rows", lambda response: [])
+
+    chismebot.set_active(contact, "this writer", burner_position=2)
+
+    [row] = _oven_rows(db, contact["id"])
+    assert row["active_reason"] == "this writer"
+    assert row["burner_position"] == 2
