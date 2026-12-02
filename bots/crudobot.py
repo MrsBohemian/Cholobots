@@ -1000,6 +1000,21 @@ def close_crudo_project(project_id: str, closeout_notes: str = ""):
     )
 
 
+def release_from_oven(contact_id: str, closed_project_id: str) -> Tuple[bool, List[Dict[str, Any]]]:
+    """Takes a customer out of the Oven (chisme_active) when their last open Crudo job closes.
+
+    Returns (removed, still_open): removed is True when Oven rows were deleted; still_open lists
+    the customer's other projects that are not completed, in which case nothing is deleted.
+    """
+    still_open = [p for p in list_crudo_projects(contact_id) if p.get("id") != closed_project_id]
+    if still_open:
+        return False, still_open
+    deleted = sb_rows(
+        supabase.table("chisme_active").delete().eq("contact_id", contact_id).execute()
+    )
+    return bool(deleted), []
+
+
 def format_closeout_snapshot(snapshot: Dict[str, Any], customer_name: str) -> str:
     project = snapshot["project"]
     labor_minutes = snapshot["labor_minutes"]
@@ -1113,11 +1128,50 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 continue
 
             notes = await ask(ctx, bot, "Final closeout note? Reply `skip` if none.")
-            close_crudo_project(project["id"], "" if notes.lower() == "skip" else notes)
+            was_completed = project.get("status") == "completed"
+            try:
+                if not was_completed:
+                    # Re-closing a finished job must not rewrite completed_at or erase closeout_notes.
+                    close_crudo_project(project["id"], "" if notes.lower() == "skip" else notes)
+            except Exception as exc:
+                await ctx.send(f"Could not close the project: `{type(exc).__name__}: {exc}`")
+                continue
+
+            customer_name = customer.get("name", "Unknown customer")
+            try:
+                if was_completed:
+                    # Re-closing a finished job closes nothing new; a current Oven row is unrelated.
+                    removed, still_open = False, []
+                else:
+                    removed, still_open = await asyncio.to_thread(
+                        release_from_oven, project["contact_id"], project["id"]
+                    )
+            except Exception as exc:
+                oven_line = (
+                    f"⚠️ I couldn't take {customer_name} out of the Oven "
+                    f"(`{type(exc).__name__}: {exc}`). Use `!cremove {customer_name}` in Chismebot."
+                )
+            else:
+                if still_open:
+                    shown = [str(p.get("project_name") or "unnamed job")[:60] for p in still_open[:5]]
+                    names = ", ".join(shown)
+                    if len(still_open) > len(shown):
+                        names += f", and {len(still_open) - len(shown)} more"
+                    oven_line = (
+                        f"Oven removal skipped for {customer_name}: still {len(still_open)} open "
+                        f"job{'s' if len(still_open) != 1 else ''} ({names})."
+                    )
+                elif was_completed:
+                    oven_line = f"This job was already closed, so I left {customer_name}'s Oven spot alone."
+                elif removed:
+                    oven_line = f"🔥➡️ {customer_name} left the Oven."
+                else:
+                    oven_line = f"{customer_name} wasn't in the Oven, so nothing to take out."
+
             await ctx.send(
                 f"✅ **{project.get('project_name')} CLOSED.**\n"
-                "It will leave the Oven, but its project, labor, material, invoice, payment, "
-                "and closeout history remain in Crudobot."
+                f"{oven_line}\n"
+                "Its project, labor, material, invoice, payment, and closeout history remain in Crudobot."
             )
             return
 
