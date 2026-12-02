@@ -1,6 +1,7 @@
 # ABOUTME: Minimal Discord stand-ins (user, channel, message, context) for driving bot callbacks without a token.
-# ABOUTME: Also scripts bot.wait_for replies (failing loudly when they run out) and finds @bot.listen listeners.
+# ABOUTME: Also scripts bot.wait_for replies, finds @bot.listen listeners and fakes the OpenAI chat client.
 import asyncio
+from types import SimpleNamespace
 
 import discord
 from discord.ext import commands
@@ -132,3 +133,17 @@ def script_replies(bot, ctx, replies):
 
 def get_listener(bot, name):
     return next(f for f in bot.extra_events["on_message"] if f.__name__ == name)
+
+
+class FakeOpenAI:
+    """Stands in for config.client: records chat.completions.create calls and returns fixed text."""
+
+    def __init__(self, output_text):
+        self.calls = []
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._complete))
+        self._output_text = output_text
+
+    def _complete(self, **kwargs):
+        self.calls.append(kwargs)
+        message = SimpleNamespace(content=self._output_text)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])

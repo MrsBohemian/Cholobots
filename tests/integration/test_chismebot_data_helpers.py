@@ -1,24 +1,12 @@
 # ABOUTME: Pins what Chismebot's contact, journal, oven and lead helpers read and write in Supabase.
 # ABOUTME: Runs against the local stack; the OpenAI client is faked, so no request leaves the machine.
-from types import SimpleNamespace
-
 import pytest
+
+from .fakes import FakeOpenAI
 
 pytestmark = pytest.mark.integration
 
 NO_ID = "00000000-0000-0000-0000-000000000000"
-
-
-class FakeOpenAI:
-    def __init__(self, output_text):
-        self.calls = []
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._complete))
-        self._output_text = output_text
-
-    def _complete(self, **kwargs):
-        self.calls.append(kwargs)
-        message = SimpleNamespace(content=self._output_text)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
 TODAY = "2031-01-15"
@@ -134,14 +122,23 @@ def test_unprocessed_leads_and_lookup_by_id(chismebot, factories):
     assert chismebot.get_lead_by_id(NO_ID) is None
 
 
-def test_try_link_lead_links_unique_phone_match(chismebot, db, factories):
+def test_try_link_lead_links_unique_phone_match_and_copies_notes(chismebot, db, factories, monkeypatch):
+    monkeypatch.setattr(chismebot, "client", FakeOpenAI("Summary from lead"))
     delta = factories.chisme_contact("Chisme Probe Delta", phone="2105550177")
-    lead = factories.chisme_lead(raw_notes="Called from +1 (210) 555-0177", status="unprocessed")
+    lead = factories.chisme_lead(raw_notes="Called from +1 (210) 555-0177", status="unprocessed",
+                                 captured_by="capturer")
 
     linked = chismebot.try_link_lead_to_existing_contact(lead)
 
     assert linked["contact_id"] == delta["id"]
     assert _rows(db, "chisme_leads", id=lead["id"])[0]["contact_id"] == delta["id"]
+    notes = _rows(db, "chisme_notes", contact_id=delta["id"])
+    assert [(n["note_type"], n["note_text"], n["created_by"]) for n in notes] == [
+        ("lead", "Lead notes:\nCalled from +1 (210) 555-0177", "capturer"),
+    ]
+    contact = _rows(db, "chisme_contacts", id=delta["id"])[0]
+    assert contact["chisme_summary"] == "Summary from lead"
+    assert contact["last_contact_date"] == TODAY
 
 
 def test_try_link_lead_leaves_ambiguous_phone_unlinked(chismebot, db, factories):
