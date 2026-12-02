@@ -5,9 +5,9 @@ import json
 import os
 import random
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, TypedDict
+from typing import Any, Dict, List, Literal, Optional, Tuple, TypedDict
 from urllib import request
 
 import discord
@@ -30,9 +30,42 @@ class ReceiptSession(TypedDict):
     parsed: Dict[str, Any]
     filename: str
     sha256: str
+    created_at: datetime
 
 
-receipt_parse_sessions: Dict[int, ReceiptSession] = {}
+receipt_parse_sessions: Dict[Tuple[int, int], ReceiptSession] = {}
+RECEIPT_SESSION_TTL = timedelta(minutes=10)
+RECEIPT_SAVE_WORDS = {"save"}
+RECEIPT_CANCEL_WORDS = {"cancel", "discard"}
+
+
+def receipt_now() -> datetime:
+    """Aware UTC clock for receipt preview expiry; kept in memory, never written to Supabase."""
+    return datetime.now(timezone.utc)
+
+
+def receipt_session_key(channel_id: int, author_id: int) -> Tuple[int, int]:
+    return (channel_id, author_id)
+
+
+def receipt_confirmation_action(text: str) -> Optional[Literal["save", "cancel"]]:
+    """'save' or 'cancel' for an explicit reply to a receipt preview, else None."""
+    answer = text.strip().lower()
+    if answer in RECEIPT_SAVE_WORDS:
+        return "save"
+    if answer in RECEIPT_CANCEL_WORDS:
+        return "cancel"
+    return None
+
+
+def receipt_session_expired(session: ReceiptSession, now: datetime) -> bool:
+    return now - session["created_at"] >= RECEIPT_SESSION_TTL
+
+
+def prune_expired_receipt_sessions(sessions: Dict[Tuple[int, int], ReceiptSession], now: datetime) -> None:
+    for key in [k for k, s in sessions.items() if receipt_session_expired(s, now)]:
+        del sessions[key]
+
 SUPPORTED_RECEIPT_TYPES = {
     "application/pdf",
     "image/jpeg",
@@ -291,8 +324,9 @@ def format_receipt_preview(project: Dict[str, Any], customer_name: str, parsed: 
         f"Tax: ${parsed.get('tax', 0):,.2f}",
         f"Total: **${parsed.get('total', 0):,.2f}**",
         "",
-        "Reply **SAVE** to add this transaction to Crudobot job costing.",
-        "Reply **CANCEL** to discard it. Nothing has been saved yet.",
+        "Reply **SAVE** in this channel to add this transaction to Crudobot job costing.",
+        "Reply **CANCEL** to discard it. Nothing has been saved yet. "
+        f"This preview expires in {int(RECEIPT_SESSION_TTL.total_seconds() // 60)} minutes.",
     ])
     return "\n".join(lines)
 
@@ -1459,7 +1493,7 @@ def register_crudo(bot: commands.Bot) -> None:
         await ctx.send(
             "Crudobot commands:\n"
             "- `!crudoproject [customer]` — create/open a live project + punch list\n"
-            "- `!crudoreceipt [project/customer]` — scan a purchase/return receipt\n"
+            "- `!crudoreceipt [project/customer]` — scan a purchase/return receipt, then reply SAVE or CANCEL in that channel within 10 min\n"
             "- `!crudomaterial [project/customer]` — manually add a purchase/return\n"
             "- `!crudoclose [project/customer]` — project closeout workflow\n"
             "- `!crudotime [project/customer]` — review/correct completed task times\n"
@@ -1661,12 +1695,15 @@ def register_crudo(bot: commands.Bot) -> None:
             await ctx.send(f"I could not parse that receipt: `{type(exc).__name__}: {exc}`")
             return
 
-        receipt_parse_sessions[ctx.author.id] = {
+        now = receipt_now()
+        prune_expired_receipt_sessions(receipt_parse_sessions, now)
+        receipt_parse_sessions[receipt_session_key(ctx.channel.id, ctx.author.id)] = {
             "project": project,
             "customer_name": customer_name,
             "parsed": parsed,
             "filename": attachment.filename,
             "sha256": hashlib.sha256(file_bytes).hexdigest(),
+            "created_at": now,
         }
         preview = format_receipt_preview(project, customer_name, parsed, attachment.filename)
         for start in range(0, len(preview), 1900):
@@ -1674,18 +1711,31 @@ def register_crudo(bot: commands.Bot) -> None:
 
     @bot.listen("on_message")
     async def handle_crudobot_receipt_confirmation(message: discord.Message) -> None:
-        if message.author.bot or message.content.startswith("!"):
+        if message.author.bot:
             return
-        session = receipt_parse_sessions.get(message.author.id)
-        if not session:
+        # Sweep abandoned previews on any user's message, so a session nobody
+        # answers does not sit in memory until its owner next speaks here.
+        # The owner's session is read first so an expired one still gets its notice.
+        key = receipt_session_key(message.channel.id, message.author.id)
+        session = receipt_parse_sessions.get(key)
+        prune_expired_receipt_sessions(receipt_parse_sessions, receipt_now())
+        if message.content.startswith("!") or not session:
             return
 
-        answer = message.content.strip().lower()
-        if answer in {"cancel", "no", "discard", "stop"}:
-            receipt_parse_sessions.pop(message.author.id, None)
-            await message.channel.send("🗑️ Receipt discarded. Nothing was saved.")
+        action = receipt_confirmation_action(message.content)
+        if receipt_session_expired(session, receipt_now()):
+            receipt_parse_sessions.pop(key, None)
+            if action:
+                await message.channel.send(
+                    "⌛ That receipt preview expired, compa. Nothing was saved. "
+                    "Send `!crudoreceipt` with the receipt again."
+                )
             return
-        if answer not in {"save", "yes", "1", "confirm"}:
+        if action is None:
+            return
+        if action == "cancel":
+            receipt_parse_sessions.pop(key, None)
+            await message.channel.send("🗑️ Receipt discarded. Nothing was saved.")
             return
 
         try:
@@ -1696,7 +1746,7 @@ def register_crudo(bot: commands.Bot) -> None:
             )
             return
 
-        receipt_parse_sessions.pop(message.author.id, None)
+        receipt_parse_sessions.pop(key, None)
         tx_label = "return" if tx.get("transaction_type") == "return" else "purchase"
         await message.channel.send(
             f"✅ Saved {tx_label} receipt to **{session['customer_name']} — "
