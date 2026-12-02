@@ -1711,11 +1711,15 @@ def register_crudo(bot: commands.Bot) -> None:
 
     @bot.listen("on_message")
     async def handle_crudobot_receipt_confirmation(message: discord.Message) -> None:
-        if message.author.bot or message.content.startswith("!"):
+        if message.author.bot:
             return
+        # Sweep abandoned previews on any user's message, so a session nobody
+        # answers does not sit in memory until its owner next speaks here.
+        # The owner's session is read first so an expired one still gets its notice.
         key = receipt_session_key(message.channel.id, message.author.id)
         session = receipt_parse_sessions.get(key)
-        if not session:
+        prune_expired_receipt_sessions(receipt_parse_sessions, receipt_now())
+        if message.content.startswith("!") or not session:
             return
 
         action = receipt_confirmation_action(message.content)
