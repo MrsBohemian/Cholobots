@@ -1146,9 +1146,12 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 )
             else:
                 if still_open:
-                    names = ", ".join(str(p.get("project_name") or "unnamed job") for p in still_open)
+                    shown = [str(p.get("project_name") or "unnamed job")[:60] for p in still_open[:5]]
+                    names = ", ".join(shown)
+                    if len(still_open) > len(shown):
+                        names += f", and {len(still_open) - len(shown)} more"
                     oven_line = (
-                        f"{customer_name} stays in the Oven: still {len(still_open)} open "
+                        f"Oven removal skipped for {customer_name}: still {len(still_open)} open "
                         f"job{'s' if len(still_open) != 1 else ''} ({names})."
                     )
                 elif removed:

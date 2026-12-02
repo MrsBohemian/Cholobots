@@ -104,8 +104,35 @@ async def test_crudoclose_close_keeps_customer_with_another_open_job_in_oven(
     ctx = await _close_with_option_6(crudo_bot, make_ctx, script_replies, "Test Oven Close Job")
 
     assert len(_oven_rows(db, contact)) == 1
-    assert "stays in the Oven" in ctx.sent_text
+    assert "Oven removal skipped" in ctx.sent_text
     assert "Test Oven Second Job" in ctx.sent_text
+
+
+async def test_crudoclose_close_with_another_open_job_and_no_oven_row_claims_no_membership(
+        crudo_bot, make_ctx, script_replies, factories, db):
+    contact = factories.chisme_contact("Test Oven Closeout Contact")
+    _closeable_project(factories, db, "Test Oven Close Job", contact["id"])
+    factories.crudo_project(name="Test Oven Second Job", contact_id=contact["id"], status="active")
+
+    ctx = await _close_with_option_6(crudo_bot, make_ctx, script_replies, "Test Oven Close Job")
+
+    assert _oven_rows(db, contact) == []
+    assert "Oven removal skipped" in ctx.sent_text
+    assert "stays in the Oven" not in ctx.sent_text
+
+
+async def test_crudoclose_close_bounds_open_job_list_in_confirmation(
+        crudo_bot, make_ctx, script_replies, factories, db):
+    contact = factories.chisme_contact("Test Oven Closeout Contact")
+    _closeable_project(factories, db, "Test Oven Close Job", contact["id"])
+    for i in range(8):
+        factories.crudo_project(name=f"Test Oven Long Job {i} " + "x" * 300,
+                                contact_id=contact["id"], status="active")
+
+    ctx = await _close_with_option_6(crudo_bot, make_ctx, script_replies, "Test Oven Close Job")
+
+    assert "and 3 more" in ctx.sent_text
+    assert len(ctx.sent_text) < 2000
 
 
 async def test_crudoclose_close_without_oven_row_says_so(
