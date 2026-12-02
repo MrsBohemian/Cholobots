@@ -139,3 +139,106 @@ async def test_safe_send_logs_and_swallows_send_error(capsys):
     err = capsys.readouterr().err
     assert "[ERROR REPLY FAILED ref=abcdef]" in err
     assert "discord 500" in err
+
+
+def _command(callback, name):
+    from discord.ext import commands
+
+    callback.__module__ = "bots.obijuan"
+    return commands.Command(callback, name=name)
+
+
+def test_usage_line_from_signature():
+    async def callback(ctx, a: str, b: str = ""):
+        pass
+
+    line = _errors().usage_line(_command(callback, "demo"))
+    assert "`!demo <a> [b]`" in line
+
+
+def test_usage_line_without_parameters_has_no_trailing_space():
+    async def callback(ctx):
+        pass
+
+    assert _errors().usage_line(_command(callback, "demo")) == "`!demo`"
+
+
+def test_usage_line_uses_override_and_example():
+    async def callback(ctx, quest_id: str, accepted_price: float):
+        pass
+
+    line = _errors().usage_line(_command(callback, "accept"))
+    assert "`!accept <quest> <price>`" in line
+    assert "`!accept 12 450`" in line
+
+
+def test_usage_reply_has_usage_line_and_no_ref():
+    async def callback(ctx, person: str, *, statement: str):
+        pass
+
+    errors = _errors()
+    text = errors.usage_reply("metichebot", _command(callback, "mdice"))
+    assert "!mdice" in text and "<person>" in text
+    assert "ref" not in text.lower()
+
+
+def test_bad_argument_reply_names_parameter_label():
+    async def callback(ctx, quest_id: str, accepted_price: float):
+        pass
+
+    errors = _errors()
+    command = _command(callback, "accept")
+    text = errors.bad_argument_reply("obijuan", command, command.clean_params["accepted_price"])
+    assert "price" in text and "number" in text
+    assert "!accept <quest> <price>" in text
+    assert "accepted_price" not in text
+
+
+def test_bad_argument_reply_without_parameter_still_gives_usage():
+    async def callback(ctx, quest_id: str):
+        pass
+
+    text = _errors().bad_argument_reply("obijuan", _command(callback, "questinfo"), None)
+    assert "!questinfo <quest>" in text
+
+
+def command_names_in_source():
+    """Every command name and alias declared with a command decorator in the bots and cholobots.py."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    names = set()
+    for path in [root / "cholobots.py", *sorted((root / "bots").glob("*.py"))]:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for deco in node.decorator_list:
+                if not (isinstance(deco, ast.Call) and isinstance(deco.func, ast.Attribute) and deco.func.attr in {"command", "group"}):
+                    continue
+                declared = node.name
+                for kw in deco.keywords:
+                    if kw.arg == "name" and isinstance(kw.value, ast.Constant):
+                        declared = kw.value.value
+                    if kw.arg == "aliases" and isinstance(kw.value, (ast.List, ast.Tuple)):
+                        names.update(e.value for e in kw.value.elts if isinstance(e, ast.Constant))
+                names.add(declared)
+    return names
+
+
+def test_usage_overrides_name_real_commands():
+    overrides = _errors().USAGE_OVERRIDES
+    assert overrides
+    assert set(overrides) <= command_names_in_source()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "mdice", "mping", "oclockin", "questcreate", "accept", "questinfo", "setquest", "sitevisit",
+        "note", "update", "materials", "oestimate", "payout", "ownertime", "labor", "questdone", "paid",
+    ],
+)
+def test_internal_name_commands_have_an_override_with_example(name):
+    usage, example = _errors().USAGE_OVERRIDES[name]
+    assert usage and example.startswith(f"!{name} ")

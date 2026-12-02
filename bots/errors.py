@@ -93,3 +93,65 @@ async def safe_send(target, text: str, ref: str | None) -> None:
         await target.send(_clip(text, MAX_REPLY_CHARS))
     except Exception as send_exc:
         print(f"[ERROR REPLY FAILED ref={ref}] {send_exc!r}", file=sys.stderr, flush=True)
+
+
+# command name -> (usage, example) for commands whose signature exposes internal parameter names
+USAGE_OVERRIDES: dict[str, tuple[str, str]] = {
+    "mdice": ("<person> <what they said>", "!mdice Daniel I'm too tired to start the deck"),
+    "mping": ("<minutes|off>", "!mping 30"),
+    "oclockin": ("<customer> [project]", "!oclockin Kellie Deck"),
+    "questcreate": ('<quest> "<customer name>" <title>', '!questcreate kellie-mays "Kellie Mays" Deck stabilization'),
+    "accept": ("<quest> <price>", "!accept 12 450"),
+    "questinfo": ("<quest>", "!questinfo kellie-mays"),
+    "setquest": ("<quest> <field> <value>", "!setquest kellie-mays location 123 Main St"),
+    "sitevisit": ("<quest>", "!sitevisit kellie-mays"),
+    "note": ("<quest> <type> <note>", "!note kellie-mays budget customer can phase the work"),
+    "update": ("<quest> <update>", "!update kellie-mays framing done, decking tomorrow"),
+    "materials": ("<quest> [materials note]", "!materials kellie-mays joist hangers and exterior screws"),
+    "oestimate": ("<job description>", "!oestimate customer supplied pergola kit installation in backyard"),
+    "payout": ("<quest> <worker> <amount> [notes]", "!payout kellie-mays Daniel 600 final payment"),
+    "ownertime": ("<quest> <days> [notes]", "!ownertime kellie-mays 1.5 site prep"),
+    "labor": ("<quest>", "!labor kellie-mays"),
+    "questdone": ("<quest>", "!questdone kellie-mays"),
+    "paid": ("<quest>", "!paid kellie-mays"),
+}
+
+PARAM_LABELS = {
+    "quest_id": "quest",
+    "accepted_price": "price",
+    "item_id": "item number",
+    "gig_id": "gig number",
+}
+
+
+def usage_line(command: commands.Command) -> str:
+    name = command.qualified_name
+    if name in USAGE_OVERRIDES:
+        usage, example = USAGE_OVERRIDES[name]
+        return f"`!{name} {usage}`, like `{example}`"
+    return f"`!{name} {command.signature}`".replace(" `", "`")
+
+
+def usage_reply(owner: str, command: commands.Command) -> str:
+    voice = VOICES.get(owner, VOICES["cholobots"])
+    opener = voice.usage_opener.format(cmd=command.qualified_name)
+    return f"{opener}\n  {usage_line(command)}"
+
+
+def param_label(param: commands.Parameter | None) -> str:
+    if param is None:
+        return ""
+    return PARAM_LABELS.get(param.name, param.name.replace("_", " "))
+
+
+def bad_argument_reply(owner: str, command: commands.Command, param: commands.Parameter | None) -> str:
+    voice = VOICES.get(owner, VOICES["cholobots"])
+    opener = voice.usage_opener.format(cmd=command.qualified_name)
+    label = param_label(param)
+    if param is None:
+        problem = "I couldn't read one of those."
+    elif param.annotation in (int, float):
+        problem = f"The {label} has to be a number."
+    else:
+        problem = f"I couldn't read the {label}."
+    return f"{opener}\n{problem}\n  {usage_line(command)}"
