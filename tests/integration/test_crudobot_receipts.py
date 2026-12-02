@@ -1,6 +1,7 @@
 # ABOUTME: Regression tests for Crudobot receipt confirmation against the local Supabase stack.
 # ABOUTME: Drives !crudoreceipt through its callback, then feeds replies to the confirmation listener.
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,6 +138,22 @@ async def test_expired_receipt_is_not_saved(
     assert _transactions(db) == []
     assert _session_key(bot_modules) not in crudobot.receipt_parse_sessions
     assert "expired" in ctx.channel.sent[-1]
+
+
+async def test_expired_receipt_is_swept_by_another_users_message(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+    crudobot = bot_modules["crudobot"]
+    created_at = crudobot.receipt_parse_sessions[_session_key(bot_modules)]["created_at"]
+    monkeypatch.setattr(crudobot, "receipt_now", lambda: created_at + timedelta(minutes=11))
+    other = SimpleNamespace(id=AUTHOR_ID + 1, bot=False)
+
+    await listener(FakeMessage("hola", other, FakeChannel(CHANNEL_B), ctx.guild))
+
+    assert crudobot.receipt_parse_sessions == {}
+    assert _transactions(db) == []
 
 
 async def test_receipt_save_in_same_channel_saves_transaction_and_items(
