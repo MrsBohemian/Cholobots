@@ -35,3 +35,46 @@ def test_cholobots_runs_bot_only_under_main_guard():
     ]
     assert _run_calls(unguarded) == []
     assert len(_run_calls(guarded)) == 1
+
+
+def _async_def(name):
+    tree = ast.parse(SOURCE.read_text())
+    return next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
+
+
+def _is_bot_event(decorator):
+    return (
+        isinstance(decorator, ast.Attribute)
+        and decorator.attr == "event"
+        and isinstance(decorator.value, ast.Name)
+        and decorator.value.id == "bot"
+    )
+
+
+def test_cholobots_registers_on_command_error():
+    func = _async_def("on_command_error")
+    assert any(_is_bot_event(d) for d in func.decorator_list)
+    awaited = [
+        n.value.func.id
+        for n in ast.walk(func)
+        if isinstance(n, ast.Await) and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
+    ]
+    assert "handle_command_error" in awaited
+
+
+def test_on_message_error_paths_send_nothing():
+    func = _async_def("on_message")
+    handlers = [n for n in ast.walk(func) if isinstance(n, ast.ExceptHandler)]
+    sends = [
+        n
+        for handler in handlers
+        for n in ast.walk(handler)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "send"
+    ]
+    assert sends == []
+
+
+def test_cholobots_help_mentions_ref_code():
+    func = _async_def("cholobots")
+    strings = [n.value for n in ast.walk(func) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    assert any("ref code" in s and "Jon" in s for s in strings)
