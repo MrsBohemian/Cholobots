@@ -6,7 +6,7 @@ import re
 import pytest
 
 BOT_MODULES = ["metichebot", "chismebot", "guardabot", "crudobot", "obijuan", "vueltabot"]
-LISTENER_FLOWS = ["chisme", "metiche_time", "metiche_mdice", "crudo_receipt"]
+LISTENER_FLOWS = ["chisme", "metiche_time", "metiche_time_saved", "metiche_mdice", "crudo_receipt"]
 
 
 def _errors():
@@ -498,3 +498,20 @@ def test_is_delivery_error_only_for_discord_failures():
     errors = _errors()
     assert errors.is_delivery_error(discord.DiscordException("send failed"))
     assert not errors.is_delivery_error(RuntimeError("supabase down"))
+
+
+def test_mark_persisted_makes_exception_a_no_rewind_error():
+    errors = _errors()
+    plain = RuntimeError("db down")
+    assert not errors.is_delivery_error(plain)
+    assert errors.is_delivery_error(errors.mark_persisted(plain))
+
+
+def test_saved_time_block_reply_tells_user_not_to_resend():
+    text = _errors().listener_failure_reply("metiche_time_saved", "abcdef")
+    assert "saved" in text and "twice" in text and "abcdef" in text
+
+
+def test_bang_nevermind_is_not_a_listener_word():
+    # Chismebot's listener returns on any `!` message that is not !cancel/!stop, so !nevermind gets one reply only.
+    assert _errors().not_found_reply("nevermind", {}) is not None
