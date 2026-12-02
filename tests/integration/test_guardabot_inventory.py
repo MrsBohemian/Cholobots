@@ -67,7 +67,12 @@ async def test_gadd_creates_row_with_metadata(guard_bot, make_ctx, db):
 
 @pytest.mark.parametrize(
     ("qty", "complaint"),
-    [("abc", "needs to be a number"), ("0", "greater than zero")],
+    [
+        ("abc", "needs to be a number"),
+        ("0", "greater than zero"),
+        ("nan", "needs to be a number"),
+        ("inf", "needs to be a number"),
+    ],
 )
 async def test_gadd_rejects_bad_qty_without_writing(guard_bot, make_ctx, db, qty, complaint):
     ctx = _ctx(make_ctx)
@@ -99,6 +104,18 @@ async def test_gremove_short_deletes_row_and_reports_shortfall(guard_bot, make_c
     assert "short by 10" in ctx.sent_text
     events = _events(db, ITEM, "remove")
     assert [float(e["quantity"]) for e in events] == [50]
+
+
+@pytest.mark.parametrize("qty", ["nan", "inf"])
+async def test_gremove_rejects_non_finite_qty_without_deleting(guard_bot, make_ctx, db, stock, qty):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gremove").callback(ctx, text=f"{ITEM} qty:{qty} loc:A3")
+
+    assert "needs to be a number" in ctx.sent_text
+    rows = _items(db, ITEM, "A3")
+    assert len(rows) == 1
+    assert float(rows[0]["quantity"]) == 50
+    assert _events(db, ITEM, "remove") == []
 
 
 async def test_gremove_unknown_item_writes_nothing(guard_bot, make_ctx, db):
@@ -133,6 +150,16 @@ async def test_gmove_refuses_when_short(guard_bot, make_ctx, db, stock):
 
     assert "only see 50" in ctx.sent_text
     assert "did not move" in ctx.sent_text
+    assert float(_items(db, ITEM, "A3")[0]["quantity"]) == 50
+    assert _items(db, ITEM, "D2") == []
+    assert _events(db, ITEM, "move") == []
+
+
+async def test_gmove_rejects_nan_qty_without_deleting(guard_bot, make_ctx, db, stock):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gmove").callback(ctx, text=f"{ITEM} qty:nan from:A3 to:D2")
+
+    assert "needs to be a number" in ctx.sent_text
     assert float(_items(db, ITEM, "A3")[0]["quantity"]) == 50
     assert _items(db, ITEM, "D2") == []
     assert _events(db, ITEM, "move") == []
