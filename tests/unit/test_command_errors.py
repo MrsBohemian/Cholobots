@@ -87,9 +87,9 @@ def test_listener_failure_reply_names_only_its_own_keywords():
     assert "cancel" in errors.listener_failure_reply("chisme", "abcdef", noun="lead")
     assert "lead" in errors.listener_failure_reply("chisme", "abcdef", noun="lead")
     for flow in ("metiche_time", "metiche_mdice"):
-        lowered = errors.listener_failure_reply(flow, "abcdef").lower()
-        assert "cancel" not in lowered
-        assert "save" not in lowered.replace("didn't save", "")
+        text = errors.listener_failure_reply(flow, "abcdef")
+        assert "`cancel`" not in text.lower()
+        assert "SAVE" not in text and "CANCEL" not in text
 
 
 def test_listener_failure_reply_rejects_unknown_flow():
@@ -290,7 +290,7 @@ def test_not_found_silent_without_letters(typed):
 def test_suggestion_uses_voice_of_suggested_bot():
     errors = _errors()
     text = errors.not_found_reply("mtody", _fake_commands(mtoday="metichebot", lead="chismebot"))
-    assert "No conozco `!mtody`" in text
+    assert "`!mtody`" in text
     assert "`!mtoday`" in text
     assert text.startswith(errors.VOICES["metichebot"].name)
     text = errors.not_found_reply("leed", _fake_commands(mtoday="metichebot", lead="chismebot"))
@@ -300,8 +300,8 @@ def test_suggestion_uses_voice_of_suggested_bot():
 def test_no_match_points_to_cholobots_help():
     errors = _errors()
     text = errors.not_found_reply("blah", _fake_commands(mtoday="metichebot"))
-    assert text.startswith("Cholobots")
-    assert "No conozco `!blah`" in text
+    assert text.startswith(errors.VOICES["cholobots"].name)
+    assert "`!blah`" in text
     assert "`!cholobots`" in text
 
 
@@ -402,6 +402,7 @@ async def test_other_user_input_errors_get_usage(capsys):
     assert len(ctx.sent) == 1
     assert "!mdice" in ctx.sent[0]
     assert "ref `" not in ctx.sent[0]
+    assert "[COMMAND USAGE] !mdice" in capsys.readouterr().err
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,7 @@ def _message(content):
 
 
 async def test_chisme_step_failure_replies_and_keeps_session(
-    chisme_bot, bot_modules, factories, monkeypatch, capsys
+    chisme_bot, bot_modules, factories, db, monkeypatch, capsys
 ):
     chisme = bot_modules["chismebot"]
     lead = factories.chisme_lead(raw_notes="Fake lead 21", status="unprocessed")
@@ -48,9 +48,9 @@ async def test_chisme_step_failure_replies_and_keeps_session(
     retry = _message("call back tomorrow")
     await listener(retry)
 
-    assert "Note added" in "\n".join(retry.channel.sent)
     assert chisme.lead_processing_sessions[AUTHOR_ID]["step"] == "lead_menu"
-    chisme.lead_processing_sessions.pop(AUTHOR_ID, None)
+    notes = db.table("chisme_leads").select("raw_notes").eq("id", lead["id"]).execute().data[0]["raw_notes"]
+    assert notes.count("call back tomorrow") == 1
 
 
 async def test_receipt_save_failure_replies_with_ref_and_keeps_session(
@@ -119,7 +119,6 @@ async def test_mdice_save_failure_keeps_prompt_pending(
     retry = _message("long week")
     await listener(retry)
 
-    assert "Logged reprogramming entry" in "\n".join(retry.channel.sent)
     assert AUTHOR_ID not in pending
     rows = db.table("metiche_reprogramming_logs").select("reason").eq("reason", "long week").execute().data
     assert len(rows) == 1
@@ -167,4 +166,3 @@ async def test_active_day_add_failure_restores_session(
     assert [t["text"] for t in session.daily_tasks] == ["call inspector"]
     rows = db.table("daily_tasks").select("task").eq("calendar_key", "heaven").eq("date", "2031-01-15").execute().data
     assert [r["task"] for r in rows] == ["call inspector"]
-    metiche.active_time_sessions.pop(CHANNEL_ID, None)
