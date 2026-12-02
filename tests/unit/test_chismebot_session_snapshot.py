@@ -24,7 +24,8 @@ def test_snapshot_does_not_alias_live_sessions(chismebot):
     chismebot.lead_sessions[uid] = {"notes": ["a"]}
     snapshot = chismebot.snapshot_user_sessions(uid)
     chismebot.lead_sessions[uid]["notes"].append("b")
-    assert snapshot[1] == {"notes": ["a"]}
+    chismebot.restore_user_sessions(uid, snapshot)
+    assert chismebot.lead_sessions[uid] == {"notes": ["a"]}
 
 
 def test_snapshot_ignores_other_users(chismebot):
