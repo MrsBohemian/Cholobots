@@ -10,6 +10,7 @@ from discord.ext import commands
 from openai import omit
 
 from config import AI_SETTINGS, client
+from bots import clock
 from supabase import PostgrestAPIResponse, create_client
 
 
@@ -39,8 +40,12 @@ lead_processing_sessions: Dict[int, Session] = {}
 # Basic helpers
 # ------------------------------------------------------------
 
+def local_today() -> date:
+    return clock.today()
+
+
 def today_date() -> str:
-    return date.today().isoformat()
+    return local_today().isoformat()
 
 
 def now_iso() -> str:
@@ -79,10 +84,10 @@ def extract_followup_date(text: Optional[str]) -> Optional[str]:
         return m.group(1)
 
     if "tomorrow" in text.lower():
-        return (date.today() + timedelta(days=1)).isoformat()
+        return (local_today() + timedelta(days=1)).isoformat()
 
     if "next week" in text.lower():
-        return (date.today() + timedelta(days=7)).isoformat()
+        return (local_today() + timedelta(days=7)).isoformat()
 
     return None
 
@@ -94,13 +99,13 @@ def parse_followup_response(text: Optional[str]) -> Optional[str]:
         return None
 
     if text == "1" or "tomorrow" in text:
-        return (date.today() + timedelta(days=1)).isoformat()
+        return (local_today() + timedelta(days=1)).isoformat()
 
     if text == "2" or "next week" in text:
-        return (date.today() + timedelta(days=7)).isoformat()
+        return (local_today() + timedelta(days=7)).isoformat()
 
     if text == "3" or "two weeks" in text or "2 weeks" in text:
-        return (date.today() + timedelta(days=14)).isoformat()
+        return (local_today() + timedelta(days=14)).isoformat()
 
     for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
         try:
@@ -1725,7 +1730,7 @@ def register_chisme(bot: commands.Bot) -> None:
                     return
 
                 if content == "4":
-                    callback_date = (date.today() + timedelta(days=30)).isoformat()
+                    callback_date = (local_today() + timedelta(days=30)).isoformat()
                 else:
                     callback_date = parse_followup_response(content)
 
@@ -2225,11 +2230,11 @@ def register_chisme(bot: commands.Bot) -> None:
             followup_date = None
 
             if content == "1":
-                followup_date = (date.today() + timedelta(days=7)).isoformat()
+                followup_date = (local_today() + timedelta(days=7)).isoformat()
             elif content == "2":
-                followup_date = (date.today() + timedelta(days=14)).isoformat()
+                followup_date = (local_today() + timedelta(days=14)).isoformat()
             elif content == "3":
-                followup_date = (date.today() + timedelta(days=30)).isoformat()
+                followup_date = (local_today() + timedelta(days=30)).isoformat()
             elif content == "4":
                 session["step"] = "custom_date"
                 await message.channel.send("Type the follow-up date like `7/3/2026`.")

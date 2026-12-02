@@ -545,7 +545,7 @@ def mark_wakeup_sent(wakeup_id: str) -> None:
         supabase.table("metiche_wakeups")
         .update({
             "status": "sent",
-            "sent_at": datetime.now().isoformat(),
+            "sent_at": local_now().isoformat(),
         })
         .eq("id", wakeup_id)
         .execute()

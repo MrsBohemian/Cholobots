@@ -16,6 +16,7 @@ from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionUser
 from openai.types.shared_params import ResponseFormatJSONSchema
 from config import AI_SETTINGS, client
 from supabase import create_client
+from bots.clock import today as local_today
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -304,7 +305,7 @@ def save_crudo_receipt(session: ReceiptSession) -> Tuple[Dict[str, Any], List[Di
         "project_id": project["id"],
         "transaction_type": parsed.get("transaction_type") or "purchase",
         "vendor": parsed.get("vendor") or "Unknown vendor",
-        "transaction_date": parsed.get("transaction_date") or datetime.now().date().isoformat(),
+        "transaction_date": parsed.get("transaction_date") or local_today().isoformat(),
         "receipt_number": parsed.get("receipt_number"),
         "subtotal": parsed.get("subtotal") or 0,
         "tax": parsed.get("tax") or 0,
@@ -894,7 +895,7 @@ def save_manual_material(project: Dict[str, Any], item_name: str, qty: float, to
             "project_id": project["id"],
             "transaction_type": transaction_type,
             "vendor": vendor or "manual entry",
-            "transaction_date": datetime.now().date().isoformat(),
+            "transaction_date": local_today().isoformat(),
             "subtotal": total_cost,
             "tax": 0,
             "total": total_cost,
