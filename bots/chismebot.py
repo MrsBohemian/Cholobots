@@ -385,14 +385,6 @@ def next_available_burner() -> int:
 
 def set_active(contact: Row, reason: Optional[str] = None, burner_position: int = 4, owner: str = "Daniel") -> None:
     followup = extract_followup_date(reason or "")
-    existing = response_rows(
-        supabase.table("chisme_active")
-        .select("*")
-        .eq("contact_id", contact["id"])
-        .limit(1)
-        .execute()
-    )
-
     payload = {
         "contact_id": contact["id"],
         "active_reason": reason or "Active customer communication",
@@ -401,11 +393,7 @@ def set_active(contact: Row, reason: Optional[str] = None, burner_position: int 
         "active_owner": owner,
         "updated_at": now_iso(),
     }
-
-    if existing:
-        supabase.table("chisme_active").update(payload).eq("contact_id", contact["id"]).execute()
-    else:
-        supabase.table("chisme_active").insert(payload).execute()
+    supabase.table("chisme_active").upsert(payload, on_conflict="contact_id").execute()
 
 
 # ------------------------------------------------------------
