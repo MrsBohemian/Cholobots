@@ -2,6 +2,8 @@ import asyncio
 import os
 import re
 import threading
+import time
+import uuid
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, TypedDict, cast
@@ -36,6 +38,18 @@ stovetop_sessions: Dict[int, Session] = {}
 chisme_sessions: Dict[int, Session] = {}
 lead_sessions: Dict[int, Session] = {}
 lead_processing_sessions: Dict[int, Session] = {}
+
+# A capture whose owner has been silent this long no longer hides its row from the Lead Inbox, so an
+# abandoned !lead (sessions never expire) can still be processed. Typing again hides it once more.
+CAPTURE_IDLE_SECONDS = 60 * 60
+
+# The Supabase calls run in worker threads, and these read-then-insert sequences have no unique constraint
+# behind them, so concurrent callers in this process are serialized here.
+_journal_lock = threading.Lock()
+_promotion_lock = threading.Lock()
+# (lead id, label, note) of customer-card notes written whose lead-side write has not succeeded yet, so a retry
+# does not add the same card note twice.
+_card_notes_pending: set = set()
 
 
 # ------------------------------------------------------------
@@ -252,6 +266,11 @@ def format_match_list(matches: List[Row]) -> str:
 # ------------------------------------------------------------
 
 def ensure_journal(contact_id: Any) -> Optional[Row]:
+    with _journal_lock:
+        return _ensure_journal_locked(contact_id)
+
+
+def _ensure_journal_locked(contact_id: Any) -> Optional[Row]:
     existing = response_rows(
         supabase.table("chisme_journals")
         .select("*")
@@ -673,7 +692,11 @@ def get_unprocessed_leads(limit: int = 50) -> List[Row]:
     An in-progress capture is saved as 'unprocessed' (no status column says otherwise), so it is hidden here
     while its session lives; after a restart the session is gone and the row shows up to be processed.
     """
-    active = {s.get("lead_id") for s in lead_sessions.values() if s.get("lead_id")}
+    fresh = time.monotonic() - CAPTURE_IDLE_SECONDS
+    active = {
+        s.get("lead_id") for s in lead_sessions.values()
+        if s.get("lead_id") and s.get("touched_at", 0) >= fresh
+    }
     rows = response_rows(
         supabase.table("chisme_leads")
         .select("*")
@@ -713,9 +736,16 @@ def link_lead_to_contact(lead: Row, contact: Row, created_by: Optional[str] = No
     # the matching step and a retry starts clean instead of finding a link that is missing its notes.
     raw = (current.get("raw_notes") or lead.get("raw_notes") or "").strip()
     if raw:
-        saved = add_note(contact, f"Lead notes:\n{raw}", created_by=created_by or lead.get("captured_by"), note_type="lead")
-        if not saved:
-            raise RuntimeError(f"could not copy the lead notes to contact {contact['id']}")
+        text = f"Lead notes:\n{raw}"
+        # A copy that landed but whose link write then failed is already on the card: do not add it again.
+        already = response_rows(
+            supabase.table("chisme_notes").select("id")
+            .eq("contact_id", contact["id"]).eq("note_type", "lead").eq("note_text", text).limit(1).execute()
+        )
+        if not already:
+            saved = add_note(contact, text, created_by=created_by or lead.get("captured_by"), note_type="lead")
+            if not saved:
+                raise RuntimeError(f"could not copy the lead notes to contact {contact['id']}")
     supabase.table("chisme_leads").update({"contact_id": contact["id"], "updated_at": now_iso()}).eq("id", lead["id"]).execute()
     return get_lead_by_id(lead["id"]) or lead
 
@@ -727,22 +757,26 @@ def save_lead_capture(session: Session, captured_by: str, done: bool = False) ->
 
 
 def _save_lead_capture_locked(session: Session, captured_by: str, done: bool) -> Optional[Row]:
+    session["touched_at"] = time.monotonic()
     notes = [n.strip() for n in session.get("notes", []) if n.strip()]
     payload = {
         "raw_notes": "\n".join(notes),
         "next_action": "Process lead" if done else "Capture in progress",
         "updated_at": now_iso(),
     }
-    lead_id = session.get("lead_id")
-    if lead_id:
-        rows = response_rows(supabase.table("chisme_leads").update(payload).eq("id", lead_id).execute())
+    if session.get("lead_saved"):
+        rows = response_rows(supabase.table("chisme_leads").update(payload).eq("id", session["lead_id"]).execute())
         if rows:
             return rows[0]
-        session.pop("lead_id", None)
+        session.pop("lead_saved", None)  # the row is gone: write it again under the same id
+    # The id is chosen here, not by the database, so a retry after an insert whose answer was lost writes
+    # the same row (upsert) instead of adding a second one.
+    lead_id = session.setdefault("lead_id", str(uuid.uuid4()))
     rows = response_rows(
         supabase.table("chisme_leads")
-        .insert({
+        .upsert({
             **payload,
+            "id": lead_id,
             "captured_at": session.get("started_at") or now_iso(),
             "captured_by": captured_by,
             "status": "unprocessed",
@@ -751,7 +785,7 @@ def _save_lead_capture_locked(session: Session, captured_by: str, done: bool) ->
     )
     if not rows:
         return None
-    session["lead_id"] = rows[0]["id"]
+    session["lead_saved"] = True
     return rows[0]
 
 
@@ -771,9 +805,16 @@ def record_lead_note(lead: Row, note: str, label: str, created_by: Optional[str]
     """Append to the lead's raw notes and, when the lead has a customer card, add the same note there."""
     contact = get_contact_by_id(lead["contact_id"]) if lead.get("contact_id") else None
     if contact:
-        # The card goes first: if it fails nothing was written and a retry is clean.
-        if not add_note(contact, f"{label}: {note.strip()}", created_by=created_by, note_type="lead"):
-            raise RuntimeError(f"could not add the note to contact {contact['id']}")
+        # The card goes first: if it fails nothing was written and a retry is clean. If the lead write below
+        # then fails, the pending marker tells the retry the card already has this note.
+        key = (lead["id"], label, note.strip())
+        if key not in _card_notes_pending:
+            if not add_note(contact, f"{label}: {note.strip()}", created_by=created_by, note_type="lead"):
+                raise RuntimeError(f"could not add the note to contact {contact['id']}")
+            _card_notes_pending.add(key)
+        combined = append_lead_note(lead, note, label)
+        _card_notes_pending.discard(key)
+        return combined
     return append_lead_note(lead, note, label)
 
 
@@ -877,6 +918,11 @@ def lead_opportunity_name(lead: Optional[Row], label: str) -> str:
 
 
 def promote_lead_to_opportunity(lead: Optional[Row], label: str = "Lead opportunity") -> Optional[Row]:
+    with _promotion_lock:
+        return _promote_lead_to_opportunity_locked(lead, label)
+
+
+def _promote_lead_to_opportunity_locked(lead: Optional[Row], label: str) -> Optional[Row]:
     if not lead:
         return None
     lead=sync_lead_callback_to_contact(try_link_lead_to_existing_contact(lead))
