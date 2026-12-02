@@ -2218,7 +2218,14 @@ def register_metiche(bot: commands.Bot):
             return None
 
         now = local_now()
-        block = record_time_block(session, now, activity_text, source, task_scoped=task_scoped)
+        # Every segment closed while drifting is project time, not time on the planned task.
+        block = record_time_block(
+            session,
+            now,
+            activity_text,
+            source,
+            task_scoped=task_scoped and session.current_state != "drift",
+        )
         duration = block["duration_minutes"]
 
         insert_metiche_checkin({
@@ -3740,14 +3747,9 @@ def register_metiche(bot: commands.Bot):
         if session.setup_complete and session.current_state != "paused":
             # Log the stretch since the last marker before the session goes away;
             # log_raw_time_block finds the session by channel and pushes the final payload.
-            # A pause already closed the work segment, and a drift stretch is not task time.
+            # A pause already closed the work segment; log_raw_time_block keeps a drift stretch off the task.
             close_focus_timer(session)
-            await log_raw_time_block(
-                ctx,
-                "stop day",
-                source="stopday",
-                task_scoped=session.current_state != "drift",
-            )
+            await log_raw_time_block(ctx, "stop day", source="stopday")
         active_time_sessions.pop(ctx.channel.id, None)
         payload = build_raw_time_payload(session)
         await ctx.send(f"Stopped today’s time session.\nTotal accounted: {payload['total_label']}\nBlocks logged: {payload['blocks_logged']}")
@@ -3891,7 +3893,32 @@ def register_metiche(bot: commands.Bot):
         if not session or not session.setup_complete:
             await ctx.send("No active `!mtoday` session is running. Start one with `!mtoday`, or use `!mshow` to see today's list.")
             return
-        await handle_active_day_command(ctx, f"done {target.strip()}".strip())
+        target = target.strip()
+        tasks = normalize_daily_items(session.daily_tasks)
+        indexes = resolve_task_indexes(tasks, target) if target else []
+        active = normalize_task(session.active_task or "")
+        targets_active = (
+            not target
+            or normalize_task(target) == active
+            or any(normalize_task(tasks[idx].get("text", "")) == active for idx in indexes)
+        )
+        if targets_active:
+            # The finished item is the current focus: same bookkeeping as the in-session `done`.
+            await handle_active_day_command(ctx, f"done {target}".strip())
+            return
+
+        # A different list item: check it off and log the time, but leave the active focus,
+        # its timer and its bound Crudo task alone.
+        block = await log_raw_time_block(ctx, f"done: {target}", source="done")
+        checked_labels = []
+        for idx in indexes:
+            tasks[idx]["done"] = True
+            checked_labels.append(tasks[idx].get("text", ""))
+        session.daily_tasks = tasks
+        await save_active_day_state(ctx, session)
+        duration = block.get("duration_label") if block else "0m"
+        checked = "\n✅ Checked off:\n" + "\n".join([f"- {label}" for label in checked_labels]) if checked_labels else "\n⚠️ I logged it, but I didn’t find a matching task to check off."
+        await ctx.send(f"✅ Done: {target}\nTime since last marker: {duration}{checked}")
 
     @bot.command(name="mgoals")
     async def mgoals(ctx: commands.Context):

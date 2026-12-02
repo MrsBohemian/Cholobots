@@ -217,3 +217,45 @@ async def test_mstopday_while_paused_logs_no_work(
     assert _labor_entries(db, project) == []
     assert session.blocks == []
     assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
+
+
+async def test_listener_message_while_drifting_writes_project_labor_without_task(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.current_state = "drift"
+    session.active_task = "youtube rabbit hole"
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "still watching videos")
+
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] is None
+    assert entries[0]["actual_minutes"] == 20
+
+
+async def test_mdone_other_item_keeps_active_crudo_focus(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.active_task = task["task_name"]
+    session.focus_started_at = START.isoformat()
+    session.daily_tasks = [
+        {"text": task["task_name"], "done": False},
+        {"text": "call the supplier", "done": False},
+    ]
+    chicago_clock(STOP)
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+
+    await metiche_bot.get_command("mdone").callback(ctx, target="2")
+
+    stored = db.table("crudo_project_tasks").select("status").eq("id", task["id"]).execute().data[0]
+    assert stored["status"] != "completed"
+    assert session.active_task == task["task_name"]
+    assert session.crudo_task_id == task["id"]
+    assert [item["done"] for item in session.daily_tasks] == [False, True]
