@@ -950,8 +950,15 @@ def auto_promote_callback_leads() -> None:
             promote_lead_to_opportunity(lead,"Callback / follow-up")
 
 
-def lead_menu_text(lead: Row) -> str:
-    lead = try_link_lead_to_existing_contact(lead)
+def fresh_lead_menu_text(lead: Row) -> str:
+    """The menu for the lead's current row; the fetch and the render both run in the worker thread."""
+    return lead_menu_text(get_lead_by_id(lead["id"]))
+
+
+def lead_menu_text(lead: Row, auto_link: bool = True) -> str:
+    """The Process Lead menu. auto_link=False skips the phone/email match (and its writes), for a render after a failed link."""
+    if auto_link:
+        lead = try_link_lead_to_existing_contact(lead)
     callback = lead.get("callback_date")
     linked = lead.get("contact_id")
     customer_label = "Not linked"
@@ -1499,6 +1506,10 @@ def register_chisme(bot: commands.Bot) -> None:
                     lead_processing_sessions.pop(message.author.id, None)
                     await message.channel.send("That lead is no longer unprocessed. Run `!leads` to refresh the inbox.")
                     return
+                # An idle capture of this lead returned to the inbox; its session must not write over the lead
+                # once somebody is processing it.
+                for uid in [u for u, s_ in lead_sessions.items() if s_.get("lead_id") == lead["id"]]:
+                    lead_sessions.pop(uid, None)
                 processing_session["lead_id"] = lead["id"]
                 processing_session["step"] = "lead_menu"
                 await send_long(message.channel, await asyncio.to_thread(lead_menu_text, lead))
@@ -1600,11 +1611,11 @@ def register_chisme(bot: commands.Bot) -> None:
                     linked = await link_lead_in_session(message.channel, lead, contact, message.author)
                     processing_session["step"]="lead_menu"
                     if linked is None:
-                        await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead)); return
+                        await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead, False)); return
                     lead = linked
                     append_lead_note(lead,f"Linked to Rolodex customer: {contact.get('name')}","Customer")
                     await message.channel.send(f"📇 Lead linked to **{contact.get('name')}**.")
-                    await send_long(message.channel,await asyncio.to_thread(lead_menu_text, get_lead_by_id(lead["id"])))
+                    await send_long(message.channel,await asyncio.to_thread(fresh_lead_menu_text, lead))
                     return
                 processing_session["step"]="customer_choose"; processing_session["customer_matches"]=matches
                 lines=["I found multiple possible customer cards:",""]
@@ -1631,13 +1642,13 @@ def register_chisme(bot: commands.Bot) -> None:
                 linked = await link_lead_in_session(message.channel, lead, contact, message.author)
                 if linked is None:
                     processing_session["step"]="lead_menu"; processing_session.pop("customer_matches",None)
-                    await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead)); return
+                    await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead, False)); return
                 lead = linked
                 sync_lead_callback_to_contact(lead)
                 append_lead_note(lead,f"Linked to Rolodex customer: {contact.get('name')}","Customer")
                 processing_session["step"]="lead_menu"; processing_session.pop("customer_matches",None)
                 await message.channel.send(f"📇 Lead linked to **{contact.get('name')}**.")
-                await send_long(message.channel,await asyncio.to_thread(lead_menu_text, get_lead_by_id(lead["id"])))
+                await send_long(message.channel,await asyncio.to_thread(fresh_lead_menu_text, lead))
                 return
 
             if step == "new_customer":
@@ -1663,13 +1674,13 @@ def register_chisme(bot: commands.Bot) -> None:
                 linked = await link_lead_in_session(message.channel, lead, contact, message.author)
                 if linked is None:
                     processing_session["step"]="lead_menu"
-                    await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead)); return
+                    await send_long(message.channel,await asyncio.to_thread(lead_menu_text, lead, False)); return
                 lead = linked
                 sync_lead_callback_to_contact(lead)
                 append_lead_note(lead,f"Linked to Rolodex customer: {contact.get('name')}","Customer")
                 processing_session["step"]="lead_menu"
                 await message.channel.send(f"📇 Customer card linked: **{contact.get('name')}**.")
-                await send_long(message.channel,await asyncio.to_thread(lead_menu_text, get_lead_by_id(lead["id"])))
+                await send_long(message.channel,await asyncio.to_thread(fresh_lead_menu_text, lead))
                 return
 
             if step == "schedule_note":
@@ -1727,7 +1738,7 @@ def register_chisme(bot: commands.Bot) -> None:
                 if not await record_lead_note_in_session(message.channel, lead, content, "Processing note", message.author):
                     return
                 processing_session["step"]="lead_menu"
-                await message.channel.send("📝 Note added."); await send_long(message.channel,await asyncio.to_thread(lead_menu_text, get_lead_by_id(lead["id"]))); return
+                await message.channel.send("📝 Note added."); await send_long(message.channel,await asyncio.to_thread(fresh_lead_menu_text, lead)); return
 
             if step == "close_reason":
                 reason_map={"1":"Not responding / went cold","2":"Customer no longer interested","3":"Not a fit for Handley Man","4":"Duplicate","5":"Already handled elsewhere"}
