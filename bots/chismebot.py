@@ -1,3 +1,4 @@
+import copy
 import os
 import re
 from datetime import date, datetime, timedelta
@@ -9,6 +10,7 @@ from discord.ext import commands
 
 from openai import omit
 
+from bots.errors import listener_failure_reply, log_failure, new_ref, safe_send
 from config import AI_SETTINGS, client
 from supabase import PostgrestAPIResponse, create_client
 
@@ -583,6 +585,36 @@ def clear_user_sessions(user_id: int) -> List[str]:
         cleared.append("Stovetop removal")
 
     return cleared
+
+# Session stores in the order the on_message listener checks them, with the noun used in failure replies.
+SESSION_FLOWS: List[Tuple[Dict[int, Session], str]] = [
+    (lead_processing_sessions, "lead"),
+    (lead_sessions, "lead"),
+    (chisme_sessions, "chisme"),
+    (stovetop_sessions, "stovetop entry"),
+    (hotlist_note_sessions, "hotlist note"),
+    (cremove_sessions, "oven removal"),
+]
+
+
+def snapshot_user_sessions(user_id: int) -> List[Optional[Session]]:
+    return [copy.deepcopy(store[user_id]) if user_id in store else None for store, _ in SESSION_FLOWS]
+
+
+def restore_user_sessions(user_id: int, snapshot: List[Optional[Session]]) -> None:
+    for (store, _), saved in zip(SESSION_FLOWS, snapshot):
+        if saved is None:
+            store.pop(user_id, None)
+        else:
+            store[user_id] = saved
+
+
+def chisme_flow_noun(snapshot: List[Optional[Session]]) -> Optional[str]:
+    for (_, noun), saved in zip(SESSION_FLOWS, snapshot):
+        if saved:
+            return noun
+    return None
+
 
 # ------------------------------------------------------------
 # Lead Inbox helpers
@@ -1226,6 +1258,23 @@ def register_chisme(bot: commands.Bot) -> None:
 
     @bot.listen("on_message")
     async def handle_cremove_session(message):
+        if message.author.bot:
+            return
+        snapshot = snapshot_user_sessions(message.author.id)
+        try:
+            await _chisme_session_step(message)
+        except Exception as exc:
+            restore_user_sessions(message.author.id, snapshot)
+            ref = new_ref()
+            log_failure(
+                ref, "chismebot session listener", message.author, message.author.id,
+                message.channel, exc, kind="LISTENER ERROR",
+            )
+            noun = chisme_flow_noun(snapshot)
+            if noun:
+                await safe_send(message.channel, listener_failure_reply("chisme", ref, noun), ref)
+
+    async def _chisme_session_step(message):
         if message.author.bot:
             return
     
