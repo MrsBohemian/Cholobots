@@ -178,3 +178,64 @@ async def test_restarting_lead_keeps_capture_in_inbox(chismebot, chisme_bot, ctx
         ("first lead probe", "Process lead"),
         ("second lead probe", "Capture in progress"),
     ]
+
+
+async def test_in_progress_capture_is_hidden_from_the_inbox(chismebot, chisme_bot, ctx, db):
+    await chisme_bot.get_command("lead").callback(ctx, raw="still typing probe")
+
+    assert [r for r in chismebot.get_unprocessed_leads() if r["raw_notes"] == "still typing probe"] == []
+
+    chismebot.lead_sessions.clear()  # a restart: the orphaned capture becomes processable
+
+    assert [r["raw_notes"] for r in chismebot.get_unprocessed_leads() if r["raw_notes"] == "still typing probe"]
+
+
+async def test_failed_card_copy_leaves_lead_unlinked_and_retryable(chismebot, db, factories, monkeypatch):
+    card = factories.chisme_contact("Chisme Probe Hotel")
+    lead = factories.chisme_lead(raw_notes="porch rail", status="unprocessed")
+    with monkeypatch.context() as broken:
+        broken.setattr(chismebot, "add_note", lambda *a, **k: None)
+        with pytest.raises(RuntimeError):
+            chismebot.link_lead_to_contact(lead, card)
+
+    assert _rows(db, "chisme_leads", id=lead["id"])[0]["contact_id"] is None
+    chismebot.link_lead_to_contact(lead, card)
+    assert _rows(db, "chisme_leads", id=lead["id"])[0]["contact_id"] == card["id"]
+    assert len(_rows(db, "chisme_notes", contact_id=card["id"])) == 1
+
+
+async def test_relinking_same_card_does_not_duplicate_notes(chismebot, db, factories):
+    card = factories.chisme_contact("Chisme Probe India")
+    lead = factories.chisme_lead(raw_notes="mailbox post", status="unprocessed")
+
+    chismebot.link_lead_to_contact(lead, card)
+    chismebot.link_lead_to_contact(lead, card)
+
+    assert len(_rows(db, "chisme_notes", contact_id=card["id"])) == 1
+
+
+async def test_failed_note_save_keeps_processing_step(chismebot, chisme_bot, ctx, say, db, factories, monkeypatch):
+    card = factories.chisme_contact("Chisme Probe Juliet")
+    lead = factories.chisme_lead(raw_notes="gate latch", status="unprocessed", contact_id=card["id"])
+    await _open_lead_menu(chisme_bot, ctx, say, lead)
+    await say("1")
+    monkeypatch.setattr(chismebot, "add_note", lambda *a, **k: None)
+
+    reply = await say("Called, booked Tuesday")
+
+    assert "couldn't save that note" in reply
+    assert _rows(db, "chisme_leads", id=lead["id"])[0]["status"] == "unprocessed"
+    assert chismebot.lead_processing_sessions[AUTHOR_ID]["step"] == "contact_outcome"
+
+
+async def test_failed_capture_save_blocks_switching_commands(chismebot, chisme_bot, ctx, db, monkeypatch):
+    await chisme_bot.get_command("lead").callback(ctx, raw="unsaved probe")
+    session = chismebot.lead_sessions[AUTHOR_ID]
+    session["notes"].append("second probe")
+    monkeypatch.setattr(chismebot, "save_lead_capture", lambda *a, **k: None)
+
+    await chisme_bot.get_command("leads").callback(ctx)
+
+    assert "kept it open" in str(ctx.channel.sent[-1])
+    assert chismebot.lead_sessions[AUTHOR_ID] is session
+    assert AUTHOR_ID not in chismebot.lead_processing_sessions
