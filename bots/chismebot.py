@@ -1,5 +1,6 @@
 import os
 import re
+import threading
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, TypedDict, cast
 from zoneinfo import ZoneInfo
@@ -248,25 +249,32 @@ def format_match_list(matches: List[Row]) -> str:
 # Journal helpers
 # ------------------------------------------------------------
 
+# ensure_journal is select-then-insert and chisme_journals has no unique constraint on
+# contact_id. Handlers called it on the event loop, where nothing interleaves; crudobot's
+# follow-up save now runs it in a worker thread, so the lookup and insert are serialised.
+_journal_lock = threading.Lock()
+
+
 def ensure_journal(contact_id: Any) -> Optional[Row]:
-    existing = response_rows(
-        supabase.table("chisme_journals")
-        .select("*")
-        .eq("contact_id", contact_id)
-        .limit(1)
-        .execute()
-    )
+    with _journal_lock:
+        existing = response_rows(
+            supabase.table("chisme_journals")
+            .select("*")
+            .eq("contact_id", contact_id)
+            .limit(1)
+            .execute()
+        )
 
-    if existing:
-        return existing[0]
+        if existing:
+            return existing[0]
 
-    rows = response_rows(
-        supabase.table("chisme_journals")
-        .insert({"contact_id": contact_id})
-        .execute()
-    )
+        rows = response_rows(
+            supabase.table("chisme_journals")
+            .insert({"contact_id": contact_id})
+            .execute()
+        )
 
-    return rows[0] if rows else None
+        return rows[0] if rows else None
 
 
 def get_journal(contact_id: Any, limit: int = 10) -> Tuple[Optional[Row], List[Row]]:
