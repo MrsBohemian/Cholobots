@@ -194,3 +194,27 @@ async def test_other_users_message_does_not_postpone_owner_ping(metiche_bot, bot
     await _say(metiche_bot, monkeypatch, HEAVEN_ID, "still on it")
 
     assert session.last_activity_timestamp == DEFAULT_NOW.isoformat()
+
+
+async def test_orphaned_ping_in_unknown_channel_is_stopped(metiche_bot, bot_modules, db, monkeypatch):
+    row = _schedule(db, "Heaven", HEAVEN_ID)
+    monkeypatch.setattr(metiche_bot, "get_channel", lambda cid: None)
+
+    await _tick(metiche_bot, bot_modules)
+
+    assert _row(db, row["id"])["status"] == "stopped"
+
+
+async def test_mengine_still_prompts_when_ping_stop_fails(
+    metiche_bot, bot_modules, make_ctx, script_replies, monkeypatch
+):
+    def fail(*args, **kwargs):
+        raise RuntimeError("supabase down")
+
+    monkeypatch.setattr(bot_modules["metichebot"], "stop_ping_schedules", fail)
+    ctx = make_ctx(author_id=HEAVEN_ID, channel_id=CHANNEL_ID)
+    script_replies(metiche_bot, ctx, [TIMEOUT])
+
+    await metiche_bot.get_command("mengine").callback(ctx)
+
+    assert "How much additional money" in ctx.sent_text
