@@ -180,3 +180,49 @@ def not_found_reply(name: str, all_commands: Mapping[str, commands.Command]) -> 
         return f"{voice.name}: No conozco `!{shown}`. Run `!cholobots` to see who does what."
     voice = VOICES[owner_of(all_commands[match])]
     return f"{voice.name}: No conozco `!{shown}`. Did you mean `!{match}`?"
+
+
+def _has_own_handler(ctx: commands.Context) -> bool:
+    command = ctx.command
+    if command is not None and command.has_error_handler():
+        return True
+    return ctx.cog is not None and ctx.cog.has_error_handler()
+
+
+async def _dispatch_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
+    if _has_own_handler(ctx):
+        return
+    if isinstance(error, commands.CommandNotFound):
+        text = not_found_reply(ctx.invoked_with or "", ctx.bot.all_commands)
+        if text is not None:
+            await safe_send(ctx, text, None)
+        return
+    command = ctx.command
+    if isinstance(error, commands.UserInputError) and command is not None:
+        owner = owner_of(command)
+        if isinstance(error, commands.BadArgument):
+            text = bad_argument_reply(owner, command, ctx.current_parameter)
+        else:
+            text = usage_reply(owner, command)
+        print(
+            f"[COMMAND USAGE] !{command.qualified_name} by {ctx.author} ({getattr(ctx.author, 'id', None)}) "
+            f"in #{ctx.channel}: {type(error).__name__}",
+            file=sys.stderr,
+            flush=True,
+        )
+        await safe_send(ctx, text, None)
+        return
+    original = getattr(error, "original", error)
+    ref = new_ref()
+    name = command.qualified_name if command is not None else (ctx.invoked_with or "?")
+    log_failure(ref, f"!{name}", ctx.author, getattr(ctx.author, "id", None), ctx.channel, original)
+    await safe_send(ctx, failure_reply(owner_of(command), name, ref), ref)
+
+
+async def handle_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
+    """Answer a failed command with at most one reply; never raises."""
+    try:
+        await _dispatch_command_error(ctx, error)
+    except Exception as handler_exc:
+        print(f"[HANDLER ERROR] {handler_exc!r}", file=sys.stderr, flush=True)
+        traceback.print_exception(handler_exc, file=sys.stderr)
