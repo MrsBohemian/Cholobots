@@ -1,5 +1,7 @@
 # ABOUTME: Regression tests for Crudobot receipt confirmation against the local Supabase stack.
 # ABOUTME: Drives !crudoreceipt through its callback, then feeds replies to the confirmation listener.
+from datetime import timedelta
+
 import pytest
 
 from .fakes import FakeAttachment, FakeChannel, FakeMessage, get_listener as find_listener
@@ -35,8 +37,12 @@ async def _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatc
     attachment = FakeAttachment("r.pdf", "application/pdf", b"%PDF-1.4 test")
     ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_A, attachments=[attachment])
     await crudo_bot.get_command("crudoreceipt").callback(ctx, project_query="Test Receipt Job 51")
-    assert AUTHOR_ID in bot_modules["crudobot"].receipt_parse_sessions
+    assert _session_key(bot_modules) in bot_modules["crudobot"].receipt_parse_sessions
     return ctx
+
+
+def _session_key(bot_modules):
+    return bot_modules["crudobot"].receipt_session_key(CHANNEL_A, AUTHOR_ID)
 
 
 def _reply(ctx, text, channel):
@@ -47,8 +53,6 @@ def _transactions(db):
     return db.table("crudo_material_transactions").select("*").eq("vendor", VENDOR).execute().data
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='bug #7 open: pending receipt is saved by an unrelated "yes" from another channel')
 async def test_receipt_yes_from_other_channel_does_not_save(
     crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
 ):
@@ -59,6 +63,80 @@ async def test_receipt_yes_from_other_channel_does_not_save(
     await listener(_reply(ctx, "yes", other_channel))
 
     assert _transactions(db) == []
+    assert _session_key(bot_modules) in bot_modules["crudobot"].receipt_parse_sessions
+
+
+async def test_receipt_save_from_other_channel_does_not_save(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+    other_channel = FakeChannel(CHANNEL_B)
+
+    await listener(_reply(ctx, "save", other_channel))
+
+    assert _transactions(db) == []
+    assert other_channel.sent == []
+    assert _session_key(bot_modules) in bot_modules["crudobot"].receipt_parse_sessions
+
+
+async def test_receipt_yes_in_same_channel_does_not_save(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+    sent_before = len(ctx.channel.sent)
+
+    await listener(_reply(ctx, "yes", ctx.channel))
+    await listener(_reply(ctx, "1", ctx.channel))
+
+    assert _transactions(db) == []
+    assert len(ctx.channel.sent) == sent_before
+    assert _session_key(bot_modules) in bot_modules["crudobot"].receipt_parse_sessions
+
+
+async def test_receipt_stop_does_not_discard(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+
+    await listener(_reply(ctx, "stop", ctx.channel))
+
+    assert _session_key(bot_modules) in bot_modules["crudobot"].receipt_parse_sessions
+
+    await listener(_reply(ctx, "save", ctx.channel))
+
+    assert len(_transactions(db)) == 1
+
+
+async def test_receipt_cancel_discards(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+
+    await listener(_reply(ctx, "cancel", ctx.channel))
+
+    assert _transactions(db) == []
+    assert _session_key(bot_modules) not in bot_modules["crudobot"].receipt_parse_sessions
+    assert "discarded" in ctx.channel.sent[-1]
+
+
+async def test_expired_receipt_is_not_saved(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+    crudobot = bot_modules["crudobot"]
+    created_at = crudobot.receipt_parse_sessions[_session_key(bot_modules)]["created_at"]
+    monkeypatch.setattr(crudobot, "receipt_now", lambda: created_at + timedelta(minutes=11))
+
+    await listener(_reply(ctx, "save", ctx.channel))
+
+    assert _transactions(db) == []
+    assert _session_key(bot_modules) not in crudobot.receipt_parse_sessions
+    assert "expired" in ctx.channel.sent[-1]
 
 
 async def test_receipt_save_in_same_channel_saves_transaction_and_items(
@@ -77,4 +155,4 @@ async def test_receipt_save_in_same_channel_saves_transaction_and_items(
         .eq("transaction_id", transactions[0]["id"]).execute().data
     )
     assert [i["item_name"] for i in items] == ["wire nuts"]
-    assert AUTHOR_ID not in bot_modules["crudobot"].receipt_parse_sessions
+    assert _session_key(bot_modules) not in bot_modules["crudobot"].receipt_parse_sessions
