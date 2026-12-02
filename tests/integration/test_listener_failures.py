@@ -51,3 +51,39 @@ async def test_chisme_step_failure_replies_and_keeps_session(
     assert "Note added" in "\n".join(retry.channel.sent)
     assert chisme.lead_processing_sessions[AUTHOR_ID]["step"] == "lead_menu"
     chisme.lead_processing_sessions.pop(AUTHOR_ID, None)
+
+
+async def test_receipt_save_failure_replies_with_ref_and_keeps_session(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch, capsys
+):
+    from .test_crudobot_receipts import _parse_receipt, _reply, _transactions
+
+    crudo = bot_modules["crudobot"]
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    before = copy.deepcopy(crudo.receipt_parse_sessions[ctx.author.id])
+    listener = get_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    real_save = crudo.save_crudo_receipt
+    monkeypatch.setattr(crudo, "save_crudo_receipt", boom)
+    already_sent = len(ctx.channel.sent)
+    failing = _reply(ctx, "save", ctx.channel)
+    await listener(failing)
+
+    sent = ctx.channel.sent[already_sent:]
+    assert len(sent) == 1
+    found = re.search(r"Ref `([0-9a-f]{6})`", sent[0])
+    assert found
+    assert "SAVE" in sent[0] and "CANCEL" in sent[0]
+    assert "boom" not in sent[0] and "RuntimeError" not in sent[0]
+    assert f"[LISTENER ERROR ref={found.group(1)}]" in capsys.readouterr().err
+    assert crudo.receipt_parse_sessions[ctx.author.id] == before
+    assert _transactions(db) == []
+
+    monkeypatch.setattr(crudo, "save_crudo_receipt", real_save)
+    await listener(_reply(ctx, "save", ctx.channel))
+
+    assert len(_transactions(db)) == 1
+    assert ctx.author.id not in crudo.receipt_parse_sessions

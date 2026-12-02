@@ -14,6 +14,7 @@ import discord
 from discord.ext import commands
 from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionUserMessageParam
 from openai.types.shared_params import ResponseFormatJSONSchema
+from bots.errors import listener_failure_reply, log_failure, new_ref, safe_send
 from config import AI_SETTINGS, client
 from supabase import create_client
 
@@ -1691,9 +1692,12 @@ def register_crudo(bot: commands.Bot) -> None:
         try:
             tx, items = save_crudo_receipt(session)
         except Exception as exc:
-            await message.channel.send(
-                f"Could not save the receipt: `{type(exc).__name__}: {exc}`"
+            ref = new_ref()
+            log_failure(
+                ref, "crudobot receipt save", message.author, message.author.id,
+                message.channel, exc, kind="LISTENER ERROR",
             )
+            await safe_send(message.channel, listener_failure_reply("crudo_receipt", ref), ref)
             return
 
         receipt_parse_sessions.pop(message.author.id, None)
