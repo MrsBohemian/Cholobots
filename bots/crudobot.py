@@ -1128,6 +1128,7 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 continue
 
             notes = await ask(ctx, bot, "Final closeout note? Reply `skip` if none.")
+            was_completed = project.get("status") == "completed"
             try:
                 close_crudo_project(project["id"], "" if notes.lower() == "skip" else notes)
             except Exception as exc:
@@ -1136,9 +1137,13 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
 
             customer_name = customer.get("name", "Unknown customer")
             try:
-                removed, still_open = await asyncio.to_thread(
-                    release_from_oven, project["contact_id"], project["id"]
-                )
+                if was_completed:
+                    # Re-closing a finished job closes nothing new; a current Oven row is unrelated.
+                    removed, still_open = False, []
+                else:
+                    removed, still_open = await asyncio.to_thread(
+                        release_from_oven, project["contact_id"], project["id"]
+                    )
             except Exception as exc:
                 oven_line = (
                     f"⚠️ I couldn't take {customer_name} out of the Oven "
@@ -1154,6 +1159,8 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                         f"Oven removal skipped for {customer_name}: still {len(still_open)} open "
                         f"job{'s' if len(still_open) != 1 else ''} ({names})."
                     )
+                elif was_completed:
+                    oven_line = f"This job was already closed, so I left {customer_name}'s Oven spot alone."
                 elif removed:
                     oven_line = f"🔥➡️ {customer_name} left the Oven."
                 else:
