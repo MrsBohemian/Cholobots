@@ -40,6 +40,10 @@ MODULE_OWNERS = {f"bots.{name}": name for name in ("metichebot", "chismebot", "g
 LISTENER_REPLIES = {
     "chisme": "Ay, that didn't save 😩 Your {noun} is still open. Send it again, or type `cancel`.",
     "metiche_time": "That time block didn't save, mijo. Your day is still running. Send it again so I log it.",
+    "metiche_time_saved": (
+        "Your time block is saved, but a later step failed, mijo. "
+        "Don't resend it, or it would be logged twice. Tell Jon the ref if the numbers look off."
+    ),
     "metiche_mdice": "That reason didn't save, mijo. Send the reason again so I log it.",
     "crudo_receipt": (
         "Couldn't finish saving that receipt, and part of it may already be saved. "
@@ -72,8 +76,17 @@ def _inline(text: str, limit: int) -> str:
 
 
 def is_delivery_error(exc: BaseException) -> bool:
-    """True when a Discord send or edit failed, so the step's own work already completed."""
-    return isinstance(exc, discord.DiscordException)
+    """True when the step's own work already completed, so its state must not be rewound.
+
+    That is a failed Discord send or edit, or an exception tagged by mark_persisted().
+    """
+    return isinstance(exc, discord.DiscordException) or bool(getattr(exc, "work_persisted", False))
+
+
+def mark_persisted(exc: BaseException) -> BaseException:
+    """Tag an exception raised after a write landed, so the listener keeps state and warns against a resend."""
+    setattr(exc, "work_persisted", True)
+    return exc
 
 
 def failure_reply(owner: str, command_name: str, ref: str) -> str:
@@ -176,7 +189,7 @@ def bad_argument_reply(owner: str, command: commands.Command, param: commands.Pa
 # 0.75 is the design value: it catches one-letter slips on 5+ letter names (mtody) without pairing unrelated short names.
 SUGGEST_CUTOFF = 0.75
 # Words Chismebot's session listener already answers, so a reply here would be a second one.
-LISTENER_WORDS = frozenset({"stop", "cancel"})
+LISTENER_WORDS = frozenset({"stop", "cancel"})  # the listener also takes bare "nevermind"/"never mind", but never with a `!`
 
 
 def suggest_command(name: str, candidates: Iterable[str], cutoff: float = SUGGEST_CUTOFF) -> str | None:

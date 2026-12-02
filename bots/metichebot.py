@@ -92,7 +92,7 @@ import discord
 from discord.ext import commands
 from supabase import Client, PostgrestAPIResponse, create_client
 
-from bots.errors import is_delivery_error, listener_failure_reply, log_failure, new_ref, safe_send
+from bots.errors import is_delivery_error, listener_failure_reply, log_failure, mark_persisted, new_ref, safe_send
 from db.database import (
     now_iso,
     insert_metiche_weekly,
@@ -2184,6 +2184,8 @@ def register_metiche(bot: commands.Bot):
         session.blocks.append(block)
 
         labor_failed = False
+        labor_ref = None
+        labor_saved = False
         if session.crudo_project_id and duration > 0:
             try:
                 insert_crudo_labor_entry(
@@ -2196,36 +2198,49 @@ def register_metiche(bot: commands.Bot):
                     source=f"metiche:{source}",
                     notes=activity_text,
                 )
+                labor_saved = True
             except Exception as exc:
                 labor_failed = True
-                print(f"[CRUDO LABOR ERROR] {type(exc).__name__}: {exc}", flush=True)
-        session.last_timestamp = now.isoformat()
+                labor_ref = new_ref()
+                log_failure(
+                    labor_ref, "metichebot crudo labor entry", ctx.author, ctx.author.id,
+                    ctx.channel, exc, kind="LISTENER ERROR",
+                )
+        try:
+            session.last_timestamp = now.isoformat()
 
-        insert_metiche_checkin({
-            "ts": now_iso(),
-            "discord_user": str(ctx.author),
-            "channel_id": str(ctx.channel.id),
-            "week_of": week_of_monday(local_now()),
-            "category": RAW_TIME_LABEL,
-            "task": activity_text,
-            "energy": None,
-        })
+            insert_metiche_checkin({
+                "ts": now_iso(),
+                "discord_user": str(ctx.author),
+                "channel_id": str(ctx.channel.id),
+                "week_of": week_of_monday(local_now()),
+                "category": RAW_TIME_LABEL,
+                "task": activity_text,
+                "energy": None,
+            })
 
-        push_result = metiche.push_task_summary_json(build_raw_time_payload(session))
+            push_result = metiche.push_task_summary_json(build_raw_time_payload(session))
 
-        msg = (
-            f"⏱️ Logged {minutes_to_label(duration)} on {session.active_task or 'unassigned focus'}\n"
-            f"Update: {activity_text}\n"
-            f"Total accounted today: {build_raw_time_payload(session)['total_label']}"
-        )
+            msg = (
+                f"⏱️ Logged {minutes_to_label(duration)} on {session.active_task or 'unassigned focus'}\n"
+                f"Update: {activity_text}\n"
+                f"Total accounted today: {build_raw_time_payload(session)['total_label']}"
+            )
                 
-        if labor_failed:
-            msg += "\n⚠️ The time is logged here, but it did not reach Crudobot's labor entries. Tell Jon so it gets added."
+            if labor_failed:
+                msg += (
+                    "\n⚠️ The time is logged here, but it did not reach Crudobot's labor entries. "
+                    f"Tell Jon so it gets added: ref `{labor_ref}`"
+                )
 
-        if not push_result.get("ok"):
-            msg += f"\nSaved, but dashboard push failed: {push_result.get('reason')}"
+            if not push_result.get("ok"):
+                msg += f"\nSaved, but dashboard push failed: {push_result.get('reason')}"
             
-        await ctx.send(msg)
+            await ctx.send(msg)
+        except Exception as exc:
+            if labor_saved:
+                mark_persisted(exc)
+            raise
         return block
 
     async def show_active_day(ctx: commands.Context, session: TimeSession):
@@ -3989,5 +4004,6 @@ def register_metiche(bot: commands.Bot):
                     ref, "metichebot time block", message.author, message.author.id,
                     message.channel, exc, kind="LISTENER ERROR",
                 )
-                await safe_send(message.channel, listener_failure_reply("metiche_time", ref), ref)
+                flow = "metiche_time_saved" if getattr(exc, "work_persisted", False) else "metiche_time"
+                await safe_send(message.channel, listener_failure_reply(flow, ref), ref)
             return
