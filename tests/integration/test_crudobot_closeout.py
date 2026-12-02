@@ -170,11 +170,18 @@ async def test_crudoclose_reclosing_completed_job_leaves_oven_row_alone(
         crudo_bot, make_ctx, script_replies, factories, db):
     contact = factories.chisme_contact("Test Oven Closeout Contact")
     project = _closeable_project(factories, db, "Test Oven Close Job", contact["id"])
-    db.table("crudo_projects").update({"status": "completed"}).eq("id", project["id"]).execute()
+    db.table("crudo_projects").update({
+        "status": "completed",
+        "closeout_notes": "Original closeout note",
+        "completed_at": "2031-01-10T12:00:00+00:00",
+    }).eq("id", project["id"]).execute()
     _put_in_oven(db, contact, 1)
 
     ctx = await _close_with_option_6(crudo_bot, make_ctx, script_replies, "Test Oven Close Job")
 
+    row = _project_row(db, project)
+    assert row["closeout_notes"] == "Original closeout note"
+    assert row["completed_at"].startswith("2031-01-10T12:00:00")
     assert len(_oven_rows(db, contact)) == 1
     assert "left the Oven" not in ctx.sent_text
     assert "already closed" in ctx.sent_text

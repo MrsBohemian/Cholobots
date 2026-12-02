@@ -1130,7 +1130,9 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
             notes = await ask(ctx, bot, "Final closeout note? Reply `skip` if none.")
             was_completed = project.get("status") == "completed"
             try:
-                close_crudo_project(project["id"], "" if notes.lower() == "skip" else notes)
+                if not was_completed:
+                    # Re-closing a finished job must not rewrite completed_at or erase closeout_notes.
+                    close_crudo_project(project["id"], "" if notes.lower() == "skip" else notes)
             except Exception as exc:
                 await ctx.send(f"Could not close the project: `{type(exc).__name__}: {exc}`")
                 continue
