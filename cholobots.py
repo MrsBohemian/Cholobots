@@ -1,3 +1,4 @@
+import sys
 import traceback
 
 import discord
@@ -9,6 +10,7 @@ from bots.metichebot import register_metiche, get_metiche
 from bots.guardabot import register_guard
 from bots.crudobot import register_crudo
 from bots.obijuan import setup_obijuan
+from bots.startup import run_startup_steps
 
 from db.database import (
     init_guardabot_db,
@@ -34,29 +36,43 @@ _vuelta_loaded: bool = False
 
 @bot.event
 async def on_ready() -> None:
-    global metiche, _obijuan_loaded, _vuelta_loaded
-    init_guardabot_db()
-    ensure_guardabot_schema()
-    init_metiche_db()
-    
-    init_crudobot_db()
-    if not _obijuan_loaded:
-        await setup_obijuan(bot)
-        _obijuan_loaded = True
-        print("✅ ObiJuan loaded")
-        
-    if not _vuelta_loaded:
-        await bot.load_extension("bots.vueltabot")
-        _vuelta_loaded = True
-        print("✅ Vueltabot loaded")
-            
+    async def init_sqlite() -> None:
+        init_guardabot_db()
+        ensure_guardabot_schema()
+        init_metiche_db()
+        init_crudobot_db()
+
+    async def load_obijuan() -> None:
+        global _obijuan_loaded
+        if not _obijuan_loaded:
+            await setup_obijuan(bot)
+            _obijuan_loaded = True
+            print("✅ ObiJuan loaded")
+
+    async def load_vueltabot() -> None:
+        global _vuelta_loaded
+        if not _vuelta_loaded:
+            await bot.load_extension("bots.vueltabot")
+            _vuelta_loaded = True
+            print("✅ Vueltabot loaded")
+
+    async def start_metiche_scheduler() -> None:
+        global metiche
+        metiche = get_metiche()
+        if metiche is not None:
+            if getattr(metiche, "loop_task", None) is None or metiche.loop_task.done():
+                metiche.loop_task = bot.loop.create_task(metiche.start_loop())
+
+    failed = await run_startup_steps([
+        ("SQLite init", init_sqlite),
+        ("Obi Juan", load_obijuan),
+        ("Vueltabot", load_vueltabot),
+        ("Metichebot scheduler", start_metiche_scheduler),
+    ])
     print(f"✅ Logged in as {bot.user} | Guardabot DB: {GUARDABOT_DB}")
-    
-    metiche = get_metiche()
-    if metiche is not None:
-        if getattr(metiche, "loop_task", None) is None or metiche.loop_task.done():
-            metiche.loop_task = bot.loop.create_task(metiche.start_loop())
-        
+    if failed:
+        print(f"⚠️ Startup finished without: {', '.join(failed)}", file=sys.stderr, flush=True)
+
 @bot.event
 async def on_message(message: discord.Message) -> None:
 

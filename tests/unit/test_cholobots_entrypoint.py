@@ -35,3 +35,57 @@ def test_cholobots_runs_bot_only_under_main_guard():
     ]
     assert _run_calls(unguarded) == []
     assert len(_run_calls(guarded)) == 1
+
+
+def _on_ready(tree):
+    return next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "on_ready")
+
+
+def _walk_outside_nested_defs(node):
+    """Yields the nodes of a function body, not descending into nested function definitions."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        yield child
+        yield from _walk_outside_nested_defs(child)
+
+
+def _call_name(call):
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def test_on_ready_runs_every_step_through_run_startup_steps():
+    on_ready = _on_ready(ast.parse(SOURCE.read_text()))
+
+    direct = list(_walk_outside_nested_defs(on_ready))
+    awaited = [n.value for n in direct if isinstance(n, ast.Await)]
+    assert [_call_name(c) for c in awaited if isinstance(c, ast.Call)] == ["run_startup_steps"]
+    assert len(awaited) == 1
+
+    direct_calls = {_call_name(n) for n in direct if isinstance(n, ast.Call)}
+    assert not direct_calls & {"load_extension", "setup_obijuan", "create_task", "start_loop"}
+
+    runner_call = awaited[0]
+    assert isinstance(runner_call, ast.Call)
+    step_names = {
+        elt.elts[1].id
+        for arg in runner_call.args
+        if isinstance(arg, ast.List)
+        for elt in arg.elts
+        if isinstance(elt, ast.Tuple) and len(elt.elts) == 2 and isinstance(elt.elts[1], ast.Name)
+    }
+    nested = {
+        n.name: n for n in on_ready.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    scheduler_steps = [
+        name
+        for name in step_names
+        if name in nested
+        and any(isinstance(c, ast.Call) and _call_name(c) == "start_loop" for c in ast.walk(nested[name]))
+    ]
+    assert scheduler_steps, "no step passed to run_startup_steps starts the Metichebot scheduler"
