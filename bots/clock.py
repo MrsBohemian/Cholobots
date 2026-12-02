@@ -8,6 +8,6 @@ LOCAL_TZ = ZoneInfo("America/Chicago")
 
 def today(now: datetime | None = None) -> date:
     current = datetime.now(LOCAL_TZ) if now is None else now
-    if current.tzinfo is None:
+    if current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("clock.today() needs a timezone-aware datetime")
     return current.astimezone(LOCAL_TZ).date()
