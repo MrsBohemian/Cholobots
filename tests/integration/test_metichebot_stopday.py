@@ -180,3 +180,40 @@ async def test_mdone_completes_crudo_task(
     assert len(entries) == 1
     assert entries[0]["task_id"] == task["id"]
     assert entries[0]["actual_minutes"] == 20
+
+
+async def test_mstopday_after_drift_logs_final_block_without_task(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.current_state = "drift"
+    session.active_task = "youtube rabbit hole"
+    chicago_clock(STOP)
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+
+    await metiche_bot.get_command("mstopday").callback(ctx)
+
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] is None
+    assert entries[0]["actual_minutes"] == 20
+
+
+async def test_mstopday_while_paused_logs_no_work(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.current_state = "paused"
+    session.paused_task = task["task_name"]
+    chicago_clock(STOP)
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+
+    await metiche_bot.get_command("mstopday").callback(ctx)
+
+    assert _labor_entries(db, project) == []
+    assert session.blocks == []
+    assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions

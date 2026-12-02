@@ -2190,7 +2190,12 @@ def register_metiche(bot: commands.Bot):
             session.daily_tasks,
         )
 
-    async def log_raw_time_block(ctx: commands.Context, activity: str, source: str = "message") -> Optional[Dict[str, Any]]:
+    async def log_raw_time_block(
+        ctx: commands.Context,
+        activity: str,
+        source: str = "message",
+        task_scoped: bool = True,
+    ) -> Optional[Dict[str, Any]]:
         metiche = get_metiche()
         session = active_time_sessions.get(ctx.channel.id)
         if metiche is None:
@@ -2213,7 +2218,7 @@ def register_metiche(bot: commands.Bot):
             return None
 
         now = local_now()
-        block = record_time_block(session, now, activity_text, source)
+        block = record_time_block(session, now, activity_text, source, task_scoped=task_scoped)
         duration = block["duration_minutes"]
 
         insert_metiche_checkin({
@@ -3732,11 +3737,17 @@ def register_metiche(bot: commands.Bot):
         if not session:
             await ctx.send("No active time session was running.")
             return
-        if session.setup_complete:
+        if session.setup_complete and session.current_state != "paused":
             # Log the stretch since the last marker before the session goes away;
             # log_raw_time_block finds the session by channel and pushes the final payload.
+            # A pause already closed the work segment, and a drift stretch is not task time.
             close_focus_timer(session)
-            await log_raw_time_block(ctx, "stop day", source="stopday")
+            await log_raw_time_block(
+                ctx,
+                "stop day",
+                source="stopday",
+                task_scoped=session.current_state != "drift",
+            )
         active_time_sessions.pop(ctx.channel.id, None)
         payload = build_raw_time_payload(session)
         await ctx.send(f"Stopped today’s time session.\nTotal accounted: {payload['total_label']}\nBlocks logged: {payload['blocks_logged']}")
