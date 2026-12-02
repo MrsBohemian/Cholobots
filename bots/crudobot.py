@@ -7,7 +7,7 @@ import random
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, TypedDict
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypedDict, TypeVar
 from urllib import request
 
 import discord
@@ -135,6 +135,28 @@ def number(value: Any) -> float:
         return float(str(value).replace(",", "").strip())
     except Exception:
         return 0.0
+
+
+_MONEY_INPUT = re.compile(r"(?:\d{1,10}(?:\.\d{1,2})?|\.\d{1,2})")
+
+
+def parse_money_input(raw: str) -> Optional[float]:
+    """Reads a typed dollar amount like `1250`, `$1,250.00` or `.5`; None when it is not one."""
+    text = (raw or "").replace("$", "").replace(",", "").strip()
+    if not _MONEY_INPUT.fullmatch(text):
+        return None
+    return round(float(text), 2)
+
+
+def parse_followup_date(raw: str) -> Optional[str]:
+    """Reads `YYYY-MM-DD` or `MM/DD/YYYY` into an ISO date string; None when it is not a real date."""
+    text = (raw or "").strip()
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            pass
+    return None
 
 
 def short(text: str, limit: int = 220) -> str:
@@ -1058,19 +1080,38 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
 
         elif choice == "2":
             default_amount = money(project.get("contract_amount"))
-            raw = await ask(
+            amount = await ask_until_valid(
                 ctx, bot,
                 f"What amount was invoiced? Contract amount is ${default_amount:,.2f}. "
-                "Reply with the invoice amount."
+                "Reply with the invoice amount, or `back` for the menu.",
+                parse_money_input,
+                MONEY_RETRY_HINT,
             )
-            amount = money(raw)
-            save_invoice_sent(project["id"], amount)
+            if amount is None:
+                await ctx.send("No invoice saved.")
+                continue
+            try:
+                save_invoice_sent(project["id"], amount)
+            except Exception as exc:
+                await ctx.send(f"Could not save the invoice: `{type(exc).__name__}: {exc}`")
+                continue
             await ctx.send(f"📨 Invoice recorded as sent for ${amount:,.2f}.")
 
         elif choice == "3":
-            raw = await ask(ctx, bot, "How much has been collected on this project?")
-            amount = money(raw)
-            save_payment(project["id"], amount)
+            amount = await ask_until_valid(
+                ctx, bot,
+                "How much has been collected on this project? Reply with the amount, or `back` for the menu.",
+                parse_money_input,
+                MONEY_RETRY_HINT,
+            )
+            if amount is None:
+                await ctx.send("No payment saved.")
+                continue
+            try:
+                save_payment(project["id"], amount)
+            except Exception as exc:
+                await ctx.send(f"Could not save the payment: `{type(exc).__name__}: {exc}`")
+                continue
             await ctx.send(f"💵 Payment recorded: ${amount:,.2f}.")
 
         elif choice == "4":
@@ -1087,12 +1128,21 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 "What future work or follow-up should Chisme remember? "
                 "Example: `Possible second origami chair for Christmas family visit`"
             )
-            date_text = await ask(
+            # "" means `skip`: save the follow-up with no date. None means `back` or too many bad dates.
+            followup_date = await ask_until_valid(
                 ctx, bot,
-                "Follow-up date? Use YYYY-MM-DD, or reply `skip` if you don't want to set one yet."
+                "Follow-up date? Use YYYY-MM-DD, or reply `skip` if you don't want to set one yet.",
+                lambda text: "" if text.strip().lower() == "skip" else parse_followup_date(text),
+                "I couldn't read that date. Use `YYYY-MM-DD` (like `2031-02-01`), `skip`, or `back`.",
             )
-            followup_date = None if date_text.strip().lower() == "skip" else date_text.strip()
-            save_future_customer_followup(project["contact_id"], note, followup_date)
+            if followup_date is None:
+                await ctx.send("No follow-up saved.")
+                continue
+            try:
+                save_future_customer_followup(project["contact_id"], note, followup_date or None)
+            except Exception as exc:
+                await ctx.send(f"Could not send that to Chisme: `{type(exc).__name__}: {exc}`")
+                continue
             await ctx.send("🗣️ Sent that future customer follow-up back to Chisme.")
 
         elif choice == "6":
@@ -1428,6 +1478,28 @@ async def ask(ctx: commands.Context, bot: commands.Bot, prompt: str) -> str:
 
     msg = await bot.wait_for("message", check=check)
     return msg.content.strip()
+
+
+T = TypeVar("T")
+
+MONEY_RETRY_HINT = "I couldn't read that amount. Send just the number, like `1250` or `$1,250.00`, or `back`."
+
+
+async def ask_until_valid(ctx: commands.Context, bot: commands.Bot, prompt: str,
+                          parse: Callable[[str], Optional[T]], retry_hint: str,
+                          tries: int = 3) -> Optional[T]:
+    """Asks until parse() accepts the reply; None on `back` or after `tries` bad replies."""
+    reply = await ask(ctx, bot, prompt)
+    for attempt in range(tries):
+        if reply.strip().lower() == "back":
+            return None
+        value = parse(reply)
+        if value is not None:
+            return value
+        if attempt == tries - 1:
+            break
+        reply = await ask(ctx, bot, retry_hint)
+    return None
 
 
 # ---------- CRUDOBOT COMMANDS ----------
