@@ -8,6 +8,7 @@ from discord.abc import Messageable
 from discord.ext import commands
 
 from openai import omit
+from postgrest.exceptions import APIError
 
 from config import AI_SETTINGS, client
 from supabase import PostgrestAPIResponse, create_client
@@ -402,10 +403,15 @@ def set_active(contact: Row, reason: Optional[str] = None, burner_position: int 
         "updated_at": now_iso(),
     }
 
-    if existing:
-        supabase.table("chisme_active").update(payload).eq("contact_id", contact["id"]).execute()
-    else:
-        supabase.table("chisme_active").insert(payload).execute()
+    if not existing:
+        try:
+            supabase.table("chisme_active").insert(payload).execute()
+            return
+        except APIError as exc:
+            # Another writer added this contact's row after the lookup (unique contact_id, bug #195).
+            if exc.code != "23505":
+                raise
+    supabase.table("chisme_active").update(payload).eq("contact_id", contact["id"]).execute()
 
 
 # ------------------------------------------------------------
