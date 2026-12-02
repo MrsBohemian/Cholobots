@@ -773,6 +773,55 @@ def insert_crudo_labor_entry(
     return (response_rows(response) or [None])[0]
 
 
+def record_time_block(
+    session: TimeSession,
+    now: datetime,
+    activity: str,
+    source: str,
+    extra: Optional[Dict[str, Any]] = None,
+    task_scoped: bool = True,
+) -> Dict[str, Any]:
+    """Close the segment since session.last_timestamp: append the block, write Crudo labor, advance the marker.
+
+    task_scoped=False writes the labor row against the linked project with no task, so time that
+    was not spent on the planned task (drift) does not count toward that task's minutes.
+    """
+    duration = max(0, int((now - parse_iso(session.last_timestamp)).total_seconds() // 60))
+    block: Dict[str, Any] = {
+        "date": session.date_iso,
+        "start": session.last_timestamp,
+        "end": now.isoformat(),
+        "duration_minutes": duration,
+        "duration_label": minutes_to_label(duration),
+        "activity": activity,
+        "active_task": session.active_task,
+        "source": source,
+        "crudo_project_id": session.crudo_project_id,
+        "crudo_project_name": session.crudo_project_name,
+        "crudo_task_id": session.crudo_task_id,
+        "crudo_task_name": session.crudo_task_name,
+    }
+    block.update(extra or {})
+    session.blocks.append(block)
+
+    if session.crudo_project_id and duration > 0:
+        try:
+            insert_crudo_labor_entry(
+                project_id=session.crudo_project_id,
+                task_id=session.crudo_task_id if task_scoped else None,
+                worker=session.person,
+                started_at=block["start"],
+                ended_at=block["end"],
+                actual_minutes=duration,
+                source=f"metiche:{source}",
+                notes=activity,
+            )
+        except Exception as exc:
+            print(f"[CRUDO LABOR ERROR] {type(exc).__name__}: {exc}", flush=True)
+    session.last_timestamp = now.isoformat()
+    return block
+
+
 def format_crudo_task_picker(project, tasks):
     lines = [
         f"🔥 **{project.get('project_name') or 'Active project'}**",
@@ -2164,38 +2213,8 @@ def register_metiche(bot: commands.Bot):
             return None
 
         now = local_now()
-        duration = max(0, int((now - parse_iso(session.last_timestamp)).total_seconds() // 60))
-        block = {
-            "date": session.date_iso,
-            "start": session.last_timestamp,
-            "end": now.isoformat(),
-            "duration_minutes": duration,
-            "duration_label": minutes_to_label(duration),
-            "activity": activity_text,
-            "active_task": session.active_task,
-            "source": source,
-            "crudo_project_id": session.crudo_project_id,
-            "crudo_project_name": session.crudo_project_name,
-            "crudo_task_id": session.crudo_task_id,
-            "crudo_task_name": session.crudo_task_name,
-        }
-        session.blocks.append(block)
-
-        if session.crudo_project_id and duration > 0:
-            try:
-                insert_crudo_labor_entry(
-                    project_id=session.crudo_project_id,
-                    task_id=session.crudo_task_id,
-                    worker=session.person,
-                    started_at=block["start"],
-                    ended_at=block["end"],
-                    actual_minutes=duration,
-                    source=f"metiche:{source}",
-                    notes=activity_text,
-                )
-            except Exception as exc:
-                print(f"[CRUDO LABOR ERROR] {type(exc).__name__}: {exc}", flush=True)
-        session.last_timestamp = now.isoformat()
+        block = record_time_block(session, now, activity_text, source)
+        duration = block["duration_minutes"]
 
         insert_metiche_checkin({
             "ts": now_iso(),
@@ -2342,30 +2361,20 @@ def register_metiche(bot: commands.Bot):
             previous_focus = session.active_task
         
             now = local_now()
-            duration = max(
-                0,
-                int(
-                    (
-                        now - parse_iso(session.last_timestamp)
-                    ).total_seconds() // 60
-                ),
+            block = record_time_block(
+                session,
+                now,
+                explanation,
+                source="drift",
+                extra={
+                    "planned_focus": previous_focus,
+                    "actual_activity": explanation,
+                    "classification": "drift",
+                    "reason": explanation,
+                },
+                task_scoped=False,
             )
-        
-            block = {
-                "date": session.date_iso,
-                "start": session.last_timestamp,
-                "end": now.isoformat(),
-                "duration_minutes": duration,
-                "duration_label": minutes_to_label(duration),
-                "planned_focus": previous_focus,
-                "actual_activity": explanation,
-                "classification": "drift",
-                "reason": explanation,
-                "source": "drift",
-            }
-        
-            session.blocks.append(block)
-            session.last_timestamp = now.isoformat()
+            duration = block["duration_minutes"]
         
             session.drift_events.append({
                 "ts": now.isoformat(),
@@ -2784,30 +2793,20 @@ def register_metiche(bot: commands.Bot):
             previous_focus = session.active_task
         
             now = local_now()
-            duration = max(
-                0,
-                int(
-                    (
-                        now - parse_iso(session.last_timestamp)
-                    ).total_seconds() // 60
-                ),
+            block = record_time_block(
+                session,
+                now,
+                explanation,
+                source="que_onda_drift",
+                extra={
+                    "planned_focus": previous_focus,
+                    "actual_activity": explanation,
+                    "classification": "drift",
+                    "reason": explanation,
+                },
+                task_scoped=False,
             )
-        
-            block = {
-                "date": session.date_iso,
-                "start": session.last_timestamp,
-                "end": now.isoformat(),
-                "duration_minutes": duration,
-                "duration_label": minutes_to_label(duration),
-                "planned_focus": previous_focus,
-                "actual_activity": explanation,
-                "classification": "drift",
-                "reason": explanation,
-                "source": "que_onda_drift",
-            }
-        
-            session.blocks.append(block)
-            session.last_timestamp = now.isoformat()
+            duration = block["duration_minutes"]
         
             session.drift_events.append({
                 "ts": now.isoformat(),
@@ -3727,12 +3726,18 @@ def register_metiche(bot: commands.Bot):
 
     @bot.command(name="mstopday")
     async def mstopday(ctx: commands.Context):
-        session = active_time_sessions.pop(ctx.channel.id, None)
         stop_ping_schedules(ctx.channel.id)
-        
+        session = active_time_sessions.get(ctx.channel.id)
+
         if not session:
             await ctx.send("No active time session was running.")
-            return    
+            return
+        if session.setup_complete:
+            # Log the stretch since the last marker before the session goes away;
+            # log_raw_time_block finds the session by channel and pushes the final payload.
+            close_focus_timer(session)
+            await log_raw_time_block(ctx, "stop day", source="stopday")
+        active_time_sessions.pop(ctx.channel.id, None)
         payload = build_raw_time_payload(session)
         await ctx.send(f"Stopped today’s time session.\nTotal accounted: {payload['total_label']}\nBlocks logged: {payload['blocks_logged']}")
 
@@ -3872,27 +3877,10 @@ def register_metiche(bot: commands.Bot):
     @bot.command(name="mdone")
     async def mdone(ctx: commands.Context, *, target: str = ""):
         session = active_time_sessions.get(ctx.channel.id)
-        if not session:
+        if not session or not session.setup_complete:
             await ctx.send("No active `!mtoday` session is running. Start one with `!mtoday`, or use `!mshow` to see today's list.")
             return
-        target = target.strip() or session.active_task or ""
-        if not target:
-            await ctx.send("Done with what? Try `!mdone 2` or `!mdone clean kitchen`.")
-            return
-        block = await log_raw_time_block(ctx, f"done: {target}", source="done")
-        tasks = normalize_daily_items(session.daily_tasks)
-        indexes = resolve_task_indexes(tasks, target)
-        checked_labels = []
-        for idx in indexes:
-            tasks[idx]["done"] = True
-            checked_labels.append(tasks[idx].get("text", ""))
-        session.daily_tasks = tasks
-        if normalize_task(target) == normalize_task(session.active_task or "") or (len(indexes) == 1 and normalize_task(tasks[indexes[0]].get("text", "")) == normalize_task(session.active_task or "")):
-            session.active_task = None
-        await save_active_day_state(ctx, session)
-        duration = block.get("duration_label") if block else "0m"
-        checked = "\n✅ Checked off:\n" + "\n".join([f"- {label}" for label in checked_labels]) if checked_labels else "\n⚠️ I logged it, but I didn’t find a matching task to check off."
-        await ctx.send(f"✅ Done: {target}\nTime since last marker: {duration}{checked}")
+        await handle_active_day_command(ctx, f"done {target.strip()}".strip())
 
     @bot.command(name="mgoals")
     async def mgoals(ctx: commands.Context):
