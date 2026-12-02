@@ -87,3 +87,84 @@ async def test_receipt_save_failure_replies_with_ref_and_keeps_session(
 
     assert len(_transactions(db)) == 1
     assert ctx.author.id not in crudo.receipt_parse_sessions
+
+
+async def test_mdice_save_failure_keeps_prompt_pending(
+    metiche_bot, bot_modules, make_ctx, db, monkeypatch, capsys
+):
+    metiche = bot_modules["metichebot"]
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+    await metiche_bot.get_command("mdice").callback(ctx, "Daniel", statement="too tired")
+    listener = get_listener(metiche_bot, "metiche_time_listener")
+    pending = listener.__closure__[listener.__code__.co_freevars.index("mdice_waiting")].cell_contents
+    before = copy.deepcopy(pending[AUTHOR_ID])
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    real_save = metiche.save_mdice_entry
+    monkeypatch.setattr(metiche, "save_mdice_entry", boom)
+    failing = _message("long week")
+    await listener(failing)
+
+    sent = failing.channel.sent
+    assert len(sent) == 1
+    found = re.search(r"Ref `([0-9a-f]{6})`", sent[0])
+    assert found
+    assert "db down" not in sent[0]
+    assert f"[LISTENER ERROR ref={found.group(1)}]" in capsys.readouterr().err
+    assert pending[AUTHOR_ID] == before
+
+    monkeypatch.setattr(metiche, "save_mdice_entry", real_save)
+    retry = _message("long week")
+    await listener(retry)
+
+    assert "Logged reprogramming entry" in "\n".join(retry.channel.sent)
+    assert AUTHOR_ID not in pending
+    rows = db.table("metiche_reprogramming_logs").select("reason").eq("reason", "long week").execute().data
+    assert len(rows) == 1
+
+
+async def test_active_day_add_failure_restores_session(
+    metiche_bot, bot_modules, make_ctx, db, monkeypatch, capsys
+):
+    metiche = bot_modules["metichebot"]
+    session = metiche.TimeSession(
+        channel_id=CHANNEL_ID,
+        person="Heaven",
+        date_iso="2031-01-15",
+        date_label="Jan 15",
+        last_timestamp="2031-01-15T10:00:00-06:00",
+        setup_complete=True,
+    )
+    metiche.active_time_sessions[CHANNEL_ID] = session
+    monkeypatch.setattr(metiche, "metiche_instance", type("StubMetiche", (), {"push_task_summary_json": lambda self, payload: None})())
+
+    async def get_context(message):
+        return make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+
+    monkeypatch.setattr(metiche_bot, "get_context", get_context)
+    listener = get_listener(metiche_bot, "metiche_time_listener")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    real_replace = metiche.replace_daily_tasks
+    monkeypatch.setattr(metiche, "replace_daily_tasks", boom)
+    failing = _message("add call inspector")
+    await listener(failing)
+
+    assert session.daily_tasks == []
+    assert len(failing.channel.sent) == 1
+    found = re.search(r"Ref `([0-9a-f]{6})`", failing.channel.sent[0])
+    assert found
+    assert "db down" not in failing.channel.sent[0]
+    assert f"[LISTENER ERROR ref={found.group(1)}]" in capsys.readouterr().err
+
+    monkeypatch.setattr(metiche, "replace_daily_tasks", real_replace)
+    await listener(_message("add call inspector"))
+
+    assert [t["text"] for t in session.daily_tasks] == ["call inspector"]
+    rows = db.table("daily_tasks").select("task").eq("calendar_key", "heaven").eq("date", "2031-01-15").execute().data
+    assert [r["task"] for r in rows] == ["call inspector"]
+    metiche.active_time_sessions.pop(CHANNEL_ID, None)

@@ -76,6 +76,7 @@ for collaborative trades work and guild-style coordination.
 """
 
 import asyncio
+import copy
 import json
 import os
 import re
@@ -91,6 +92,7 @@ import discord
 from discord.ext import commands
 from supabase import Client, PostgrestAPIResponse, create_client
 
+from bots.errors import listener_failure_reply, log_failure, new_ref, safe_send
 from db.database import (
     now_iso,
     insert_metiche_weekly,
@@ -3926,15 +3928,26 @@ def register_metiche(bot: commands.Bot):
             
         if message.author.id in mdice_waiting:
 
-            pending = mdice_waiting.pop(message.author.id)
+            pending = mdice_waiting[message.author.id]
 
-            save_mdice_entry(
-                person=pending["person"],
-                statement=pending["statement"],
-                reason=message.content,
-                discord_user_id=message.author.id,
-                channel_id=message.channel.id,
-            )
+            try:
+                save_mdice_entry(
+                    person=pending["person"],
+                    statement=pending["statement"],
+                    reason=message.content,
+                    discord_user_id=message.author.id,
+                    channel_id=message.channel.id,
+                )
+            except Exception as exc:
+                ref = new_ref()
+                log_failure(
+                    ref, "metichebot mdice reason", message.author, message.author.id,
+                    message.channel, exc, kind="LISTENER ERROR",
+                )
+                await safe_send(message.channel, listener_failure_reply("metiche_mdice", ref), ref)
+                return
+
+            mdice_waiting.pop(message.author.id, None)
 
             await message.channel.send(
                 f"📝 Logged reprogramming entry for {pending['person']}."
@@ -3956,8 +3969,18 @@ def register_metiche(bot: commands.Bot):
         ctx = await bot.get_context(message)
 
         if session and session.setup_complete:
-            handled = await handle_active_day_command(ctx, message.content)
-            if handled:
-                return
-            await log_raw_time_block(ctx, message.content, source="active_day")
+            snapshot = copy.deepcopy(session)
+            try:
+                handled = await handle_active_day_command(ctx, message.content)
+                if handled:
+                    return
+                await log_raw_time_block(ctx, message.content, source="active_day")
+            except Exception as exc:
+                vars(session).update(vars(snapshot))
+                ref = new_ref()
+                log_failure(
+                    ref, "metichebot time block", message.author, message.author.id,
+                    message.channel, exc, kind="LISTENER ERROR",
+                )
+                await safe_send(message.channel, listener_failure_reply("metiche_time", ref), ref)
             return
