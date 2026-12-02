@@ -806,10 +806,17 @@ async def project_workspace(ctx: commands.Context, bot: commands.Bot, customer: 
             project = sb_rows(
                 supabase.table("crudo_projects").select("*").eq("id", project["id"]).limit(1).execute()
             )[0]
-            await ctx.send(
-                f"🟡 {project.get('project_name')} is **READY FOR CLOSEOUT**. "
-                "Field work is complete; the project is not closed yet."
-            )
+            status = project.get("closeout_status") or "ready"
+            if status == "ready":
+                await ctx.send(
+                    f"🟡 {project.get('project_name')} is **READY FOR CLOSEOUT**. "
+                    "Field work is complete; the project is not closed yet."
+                )
+            else:
+                await ctx.send(
+                    f"🟡 {project.get('project_name')} is already in closeout "
+                    f"({status.replace('_', ' ')}). Picking up where you left off."
+                )
             await closeout_workspace(ctx, bot, customer, project)
             return
         elif choice == "5":
@@ -925,6 +932,7 @@ def save_manual_material(project: Dict[str, Any], item_name: str, qty: float, to
 
 
 def mark_project_ready_for_closeout(project_id: str):
+    """Start closeout at "ready"; a job already in closeout or closed is left untouched."""
     return (
         supabase.table("crudo_projects")
         .update({
@@ -933,6 +941,8 @@ def mark_project_ready_for_closeout(project_id: str):
             "updated_at": now_iso(),
         })
         .eq("id", project_id)
+        .eq("closeout_status", "open")
+        .neq("status", "completed")
         .execute()
     )
 
@@ -1606,8 +1616,7 @@ def register_crudo(bot: commands.Bot) -> None:
             return
         customer = get_crudo_project_customer(project)
         await review_project_task_times(ctx, bot, project, customer_name)
-        if project.get("status") != "completed":
-            mark_project_ready_for_closeout(project["id"])
+        mark_project_ready_for_closeout(project["id"])
         await closeout_workspace(ctx, bot, customer, project)
 
     @bot.command(name="crudoreceipt")
