@@ -144,6 +144,9 @@ DEFAULT_CHILLHOP_URL = os.getenv(
 metiche_instance: Optional["MeticheManager"] = None
 active_time_sessions: Dict[int, "TimeSession"] = {}
 channels_waiting_for_command: set[int] = set()
+# Channels with a ping-schedule stop in flight, counted per channel because two commands can overlap.
+# The scheduler skips them so it cannot ping, or announce an orphan, in the middle of a stop.
+channels_stopping_pings: Dict[int, int] = {}
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -1191,12 +1194,19 @@ def stop_ping_schedules(channel_id: int, person: Optional[str] = None) -> None:
 
 async def stop_ping_schedules_off_loop(channel_id: int, person: Optional[str] = None) -> bool:
     """stop_ping_schedules in a worker thread; logs and returns False on failure instead of raising."""
+    channels_stopping_pings[channel_id] = channels_stopping_pings.get(channel_id, 0) + 1
     try:
         await asyncio.to_thread(stop_ping_schedules, channel_id, person)
     except Exception as e:
         print(f"[PING STOP ERROR] {type(e).__name__}: {e}", flush=True)
         traceback.print_exc()
         return False
+    finally:
+        remaining = channels_stopping_pings.get(channel_id, 1) - 1
+        if remaining > 0:
+            channels_stopping_pings[channel_id] = remaining
+        else:
+            channels_stopping_pings.pop(channel_id, None)
     return True
 
 
@@ -1871,10 +1881,13 @@ class MeticheManager:
 
         for ping in due_pings:
             try:
-                if int(ping["channel_id"]) in channels_waiting_for_command:
+                channel_id = int(ping["channel_id"])
+                if channel_id in channels_stopping_pings:
+                    # A stop is in flight; the row is retried next tick if it survives.
                     continue
 
-                channel = self.bot.get_channel(int(ping["channel_id"]))
+                waiting_for_command = channel_id in channels_waiting_for_command
+                channel = self.bot.get_channel(channel_id)
                 session = ping_owner_session(ping, active_time_sessions)
 
                 if session is None:
@@ -1886,10 +1899,14 @@ class MeticheManager:
                     )
                     # Not stopped means the row was re-armed while we waited
                     # (a new session): leave it, and do not tell its owner to restart.
-                    if stopped and channel:
+                    # A channel parked on a wait_for prompt gets no notice, but its row is still stopped.
+                    if stopped and channel and not waiting_for_command:
                         await cast(discord.abc.Messageable, channel).send(
                             format_orphaned_ping_notice(ping)
                         )
+                    continue
+
+                if waiting_for_command:
                     continue
 
                 if not channel:

@@ -205,6 +205,52 @@ async def test_orphaned_ping_in_unknown_channel_is_stopped(metiche_bot, bot_modu
     assert _row(db, row["id"])["status"] == "stopped"
 
 
+async def test_orphaned_ping_in_waiting_channel_is_stopped_without_notice(metiche_bot, bot_modules, db, monkeypatch):
+    row = _schedule(db, "Heaven", HEAVEN_ID)
+    channel = _channel(metiche_bot, monkeypatch)
+    metichebot = bot_modules["metichebot"]
+    monkeypatch.setattr(metichebot, "channels_waiting_for_command", {CHANNEL_ID})
+
+    await _tick(metiche_bot, bot_modules)
+
+    assert _row(db, row["id"])["status"] == "stopped"
+    assert channel.sent == []
+
+
+async def test_scheduler_skips_channel_while_ping_stop_is_in_flight(metiche_bot, bot_modules, db, monkeypatch):
+    _session(bot_modules, "Heaven", last_activity=(DEFAULT_NOW - timedelta(minutes=30)).isoformat())
+    row = _schedule(db, "Heaven", HEAVEN_ID)
+    channel = _channel(metiche_bot, monkeypatch)
+    metichebot = bot_modules["metichebot"]
+    monkeypatch.setitem(metichebot.channels_stopping_pings, CHANNEL_ID, 1)
+
+    await _tick(metiche_bot, bot_modules)
+
+    assert channel.sent == []
+    assert _row(db, row["id"])["next_ping_at"] == row["next_ping_at"]
+
+
+async def test_stop_marks_channel_in_flight_until_it_finishes(bot_modules, monkeypatch):
+    metichebot = bot_modules["metichebot"]
+    seen = []
+    monkeypatch.setattr(
+        metichebot, "stop_ping_schedules", lambda channel_id, person=None: seen.append(dict(metichebot.channels_stopping_pings))
+    )
+
+    assert await metichebot.stop_ping_schedules_off_loop(CHANNEL_ID, "Heaven") is True
+
+    assert seen == [{CHANNEL_ID: 1}]
+    assert metichebot.channels_stopping_pings == {}
+
+    def boom(channel_id, person=None):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(metichebot, "stop_ping_schedules", boom)
+
+    assert await metichebot.stop_ping_schedules_off_loop(CHANNEL_ID, "Heaven") is False
+    assert metichebot.channels_stopping_pings == {}
+
+
 async def test_stop_does_not_disable_schedule_rearmed_while_in_flight(metiche_bot, bot_modules, db, monkeypatch):
     row = _schedule(db, "Heaven", HEAVEN_ID)
     channel = _channel(metiche_bot, monkeypatch)
