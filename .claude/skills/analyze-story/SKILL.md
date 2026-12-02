@@ -74,7 +74,7 @@ Before investigating code, check whether the story gives you enough to work with
 If any of these are missing or ambiguous, **stop and ask the user** before investigating. Useful questions here:
 
 - "The story says [X] but doesn't describe what success looks like. What are the acceptance criteria?"
-- "Which of the four known people use this, and should it work for an unknown Discord user (who today falls back to Heaven's data)?"
+- "Which of the four known people use this, and should it work for an unknown Discord user (who becomes `UNKNOWN:<id>`)?"
 - "Should this be scoped to one business, or is it fine as a global Handley Man feature until epic #3 lands?"
 - "What should the bot reply if the user abandons the prompt, types `cancel`, or the Supabase call fails?"
 - "Is this a modification of an existing command or a new one? Which persona owns it?"
@@ -180,7 +180,7 @@ Answer every item in the plan (Architecture section). Each one has burned this c
 2. **Attachment gate.** A command that takes an attachment must be added to `attachment_commands` in `cholobots.py:on_message` (around `:80`); a reply to a prompt that carries an attachment is rejected by the gate.
 3. **In-memory sessions.** Session dicts keyed by `author.id` (or channel) never expire and die on restart, and a user in two guilds shares one entry. Say where the new flow keeps state, how it ends (complete, `cancel`, timeout) and what happens after a redeploy. New `bot.wait_for` calls take a `timeout=` (story #24).
 4. **Blocking I/O.** Supabase `.execute()`, `urllib`, SQLite and OpenAI calls block the event loop. New slow calls go through `asyncio.to_thread` (or the `run_db()` helper once story #22 lands).
-5. **Identity and time.** `DISCORD_USER_TO_PERSON` (`bots/metichebot.py:120`) maps four hardcoded IDs; unknown users become `UNKNOWN:<id>` and read/overwrite Heaven's `daily_tasks`. Timezone is `America/Chicago`; each module has its own `now_iso()` (naive local vs UTC-aware). Say which identity the feature uses and which clock (story #27 for the shared clock).
+5. **Identity and time.** `DISCORD_USER_TO_PERSON` (`bots/metichebot.py:120`) maps four hardcoded IDs; unknown users become `UNKNOWN:<id>` (their own `daily_tasks` key, `unknown:<id>`); story #40 replaces the map. Timezone is `America/Chicago`; each module has its own `now_iso()` (naive local vs UTC-aware). Say which identity the feature uses and which clock (story #27 for the shared clock).
 6. **Tables and columns.** Name every Supabase table and column read or written, each inferred from an existing query (cite it). New tables or columns need a migration: plan a migration file under `supabase/migrations/` (`supabase migration new`), never a hand edit in the Supabase dashboard; while the push gate is closed the change reaches production only through the go-live checklist in `docs/database-migrations.md`. New tables enable RLS explicitly. No table has a tenant column; anything under epic #3 follows the #37 decision.
 7. **Help text.** A new or renamed command updates that persona's `!<persona>` help command (`!metichebot`, `!chismebot`, `!guardabot`, `!crudobot`, `!obijuan`, `!vueltabot`) and, if it is a headline feature, `!cholobots` in `cholobots.py`. Keep the Spanglish persona voice.
 8. **Command-name collisions.** Grep every `name=` and `aliases=` across `cholobots.py` and `bots/*.py` for the proposed name and aliases. Unprefixed names exist in several personas (`note`, `update`, `accept`, `lead`, `cancel`, `claim`, `report`, `close`...).

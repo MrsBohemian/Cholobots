@@ -63,7 +63,7 @@ You need at minimum:
 If any of these are missing or ambiguous, **stop and ask the user**. Useful questions:
 
 - "The bug says [X] but doesn't describe what should happen instead. What's the expected reply?"
-- "Which person sent the messages? An ID outside the four known people behaves differently (falls back to Heaven)."
+- "Which person sent the messages? An ID outside the four known people behaves differently (becomes `UNKNOWN:<id>`)."
 - "Did this happen right after a redeploy? In-memory sessions are lost on restart while Supabase ping schedules keep firing."
 - "Is this a regression (it used to work) or has it never worked?"
 

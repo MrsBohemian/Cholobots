@@ -37,7 +37,7 @@ One account per seed person. List each Discord id next to the seed row it maps t
 |---|---|
 | TODO | TODO |
 
-`DISCORD_USER_TO_PERSON` (`bots/metichebot.py:120`) only knows the four production ids, so test accounts become `UNKNOWN:<id>` and Metichebot falls back to Heaven's `daily_tasks` key. That is harmless locally.
+`DISCORD_USER_TO_PERSON` (`bots/metichebot.py:120`) only knows the four production ids, so test accounts become `UNKNOWN:<id>` and Metichebot gives each one its own `daily_tasks` key (`unknown:<id>`), starting empty; the seeded `heaven` tasks are not shown to them.
 
 ## 4. Rules
 

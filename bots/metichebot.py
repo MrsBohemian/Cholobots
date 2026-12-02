@@ -124,8 +124,21 @@ DISCORD_USER_TO_PERSON: Dict[int, str] = {
     1477522070559654092: "Samuel",
 }
 
+UNKNOWN_PERSON_PREFIX = "UNKNOWN:"
+
 def get_person_from_discord(author_id: int) -> str:
-    return DISCORD_USER_TO_PERSON.get(author_id, f"UNKNOWN:{author_id}")
+    return DISCORD_USER_TO_PERSON.get(author_id, f"{UNKNOWN_PERSON_PREFIX}{author_id}")
+
+
+def calendar_key_for_person(person: str) -> Optional[str]:
+    """daily_tasks key for a person: the mapped key, a key of its own for an unmapped Discord id, else None."""
+    if person in PERSON_TO_CALENDAR_KEY:
+        return PERSON_TO_CALENDAR_KEY[person]
+    if person.startswith(UNKNOWN_PERSON_PREFIX):
+        discord_id = person[len(UNKNOWN_PERSON_PREFIX):]
+        if discord_id.isdigit():
+            return f"unknown:{discord_id}"
+    return None
     
 RAW_TIME_LABEL = "raw_time"
 
@@ -421,7 +434,9 @@ def response_rows(response: PostgrestAPIResponse) -> List[Row]:
 def load_daily_tasks(person: str, date_iso_value: str) -> List[Dict[str, Any]]:
     if supabase is None:
         return []
-    calendar_key = PERSON_TO_CALENDAR_KEY.get(person, "heaven")
+    calendar_key = calendar_key_for_person(person)
+    if calendar_key is None:
+        return []
     response = (
         supabase.table("daily_tasks")
         .select("*")
@@ -440,7 +455,9 @@ def load_daily_tasks(person: str, date_iso_value: str) -> List[Dict[str, Any]]:
 def replace_daily_tasks(person: str, date_iso_value: str, tasks: List[Dict[str, Any]]) -> None:
     if supabase is None:
         return
-    calendar_key = PERSON_TO_CALENDAR_KEY.get(person, "heaven")
+    calendar_key = calendar_key_for_person(person)
+    if calendar_key is None:
+        return
     (
         supabase.table("daily_tasks")
         .delete()
