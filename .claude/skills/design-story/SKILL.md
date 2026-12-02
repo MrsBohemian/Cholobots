@@ -115,7 +115,7 @@ If the story has several distinct goals (e.g. a new capture flow *and* a dashboa
 
 ## Step 4: People and tenancy (interactive)
 
-Cholobots has no role system. People are the four hardcoded Discord IDs in `DISCORD_USER_TO_PERSON` (`bots/metichebot.py:120`); anyone else becomes `UNKNOWN:<id>` and today falls back to Heaven's data. Epic #3 replaces this with per-business profiles (#40). For each person or class of user the feature serves:
+Cholobots has no role system. People are the four hardcoded Discord IDs in `DISCORD_USER_TO_PERSON` (`bots/metichebot.py:120`); anyone else becomes `UNKNOWN:<id>` (with its own daily task list). Epic #3 replaces this with per-business profiles (#40). For each person or class of user the feature serves:
 
 ```
 ## People

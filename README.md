@@ -33,7 +33,7 @@ From a fresh clone to the bot answering in your own test Discord server, against
 
 **Several worktrees at once.** Run `make db-up` in each worktree (or `scripts/supabase-local.sh start`): every worktree gets its own stack on its own ports, so they do not collide. `make db-env` prints this checkout's `SUPABASE_URL` and key.
 
-Two local quirks: your test accounts are not in the bot's hardcoded user map, so Metichebot files them under Heaven's daily tasks (harmless locally, and the seed relies on it, see [Seed data](#seed-data)), and once `!mtoday` is set up in a channel, any message there that does not start with `!` becomes a time block.
+Two local quirks: your test accounts are not in the bot's hardcoded user map, so Metichebot gives each one its own empty daily task list (see [Seed data](#seed-data)), and once `!mtoday` is set up in a channel, any message there that does not start with `!` becomes a time block.
 
 Required variables: `DISCORD_TOKEN`, `AI_API_KEY` (or `OPENAI_API_KEY`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. The full list, including optional variables and which ones crash the process at import, is in [CLAUDE.md](CLAUDE.md).
 
@@ -69,7 +69,7 @@ What happens:
 - **Registry mirror.** `/etc/docker/daemon.json` points at `host.docker.internal:6000`; without a mirror running, Docker pulls from Docker Hub (`scripts/devcontainer/start-registry-mirror.sh` starts one). The pre-built image sets `SUPABASE_INTERNAL_IMAGE_REGISTRY=docker.io` so the Supabase images are pulled from Docker Hub and the mirror can cache them; they are not baked into the image. Known limitation: on Linux hosts the container cannot reach the host mirror because `host.docker.internal` is not mapped, so the Supabase images come straight from Docker Hub there (Taiga bug #202).
 - **Headless commands.** Inside the container the `make` targets use the installed CLI (`SUPABASE=supabase` is set).
 
-Safety: nothing in the container talks to the hosted Supabase project. Never put hosted credentials or the production Discord token in the container's environment or in `.env`. As in the Quickstart, test accounts fall back to Heaven's `daily_tasks` key, which is harmless in the local database.
+Safety: nothing in the container talks to the hosted Supabase project. Never put hosted credentials or the production Discord token in the container's environment or in `.env`. As in the Quickstart, test accounts get their own `daily_tasks` key (`unknown:<id>`) in the local database.
 
 ### Seed data
 
@@ -89,7 +89,7 @@ What it seeds:
 - Metichebot: this week's `metiche_weekly` row and three `daily_tasks`.
 - Obi Juan: quest `test-gate-latch` with one assignment. Vueltabot: `Used Ladder (Test)` and a buyer interest in a ladder.
 
-`!mtoday` works out of the box. There is no profiles table yet, so any test account reaches Metichebot as `UNKNOWN:<id>`, which reads the `heaven` calendar key, and the seed puts today's tasks under that key. "Today" is fixed at reset time in America/Chicago, so run the reset again on a new day.
+`!mtoday` works out of the box. There is no profiles table yet, so any test account reaches Metichebot as `UNKNOWN:<id>` and gets its own empty task list (`unknown:<id>`); the seeded tasks under the `heaven` key show on the dashboards and for Heaven's id only. "Today" is fixed at reset time in America/Chicago, so run the reset again on a new day.
 
 Editing the seed: names end in ` (Test)`, phones are `210555 01xx`, emails are `@example.com`, Discord IDs are the placeholders `100000000000000001` to `100000000000000004`, and real customers or the production Discord IDs never appear. `tests/unit/test_seed_contract.py` enforces these rules.
 

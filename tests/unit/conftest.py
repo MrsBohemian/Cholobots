@@ -64,6 +64,11 @@ def chismebot(monkeypatch):
 
 
 @pytest.fixture
+def metichebot(monkeypatch):
+    yield from _import_bot(monkeypatch, "bots.metichebot")
+
+
+@pytest.fixture
 def config_module(monkeypatch):
     """Returns a loader that imports config under a clean AI environment; extra setenv calls go before it."""
     import dotenv
