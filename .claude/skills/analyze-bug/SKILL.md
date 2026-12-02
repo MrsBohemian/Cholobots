@@ -64,7 +64,7 @@ If any of these are missing or ambiguous, **stop and ask the user**. Useful ques
 
 - "The bug says [X] but doesn't describe what should happen instead. What's the expected reply?"
 - "Which person sent the messages? An ID outside the four known people behaves differently (falls back to Heaven)."
-- "Did this happen right after a redeploy? In-memory sessions are lost on restart while Supabase ping schedules keep firing."
+- "Did this happen right after a redeploy? In-memory sessions are lost on restart; a Metichebot ping schedule whose session is gone stops itself at its next due time and tells the person to run `!mtoday` again."
 - "Is this a regression (it used to work) or has it never worked?"
 
 Do NOT guess at missing details.

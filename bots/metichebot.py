@@ -144,6 +144,9 @@ DEFAULT_CHILLHOP_URL = os.getenv(
 metiche_instance: Optional["MeticheManager"] = None
 active_time_sessions: Dict[int, "TimeSession"] = {}
 channels_waiting_for_command: set[int] = set()
+# Channels with a ping-schedule stop in flight, counted per channel because two commands can overlap.
+# The scheduler skips them so it cannot ping, or announce an orphan, in the middle of a stop.
+channels_stopping_pings: Dict[int, int] = {}
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -1170,19 +1173,101 @@ def advance_ping_schedule(ping_id: str, interval_minutes: int) -> None:
     )
 
 
-def stop_ping_schedules(channel_id: int) -> None:
+def stop_ping_schedules(channel_id: int, person: Optional[str] = None) -> None:
+    """Stop the channel's active or paused schedules; only `person`'s when given."""
     if supabase is None:
         return
-    (
+    query = (
         supabase.table("metiche_ping_schedules")
         .update({
             "status": "stopped",
             "is_on": False,
+            "updated_at": local_now().isoformat(),
         })
         .eq("channel_id", str(channel_id))
-        .eq("status", "active")
-        .execute()
+        .in_("status", ["active", "paused"])
     )
+    if person is not None:
+        query = query.eq("person", person)
+    query.execute()
+
+
+async def stop_ping_schedules_off_loop(channel_id: int, person: Optional[str] = None) -> bool:
+    """stop_ping_schedules in a worker thread; logs and returns False on failure instead of raising."""
+    channels_stopping_pings[channel_id] = channels_stopping_pings.get(channel_id, 0) + 1
+    try:
+        await asyncio.to_thread(stop_ping_schedules, channel_id, person)
+    except Exception as e:
+        print(f"[PING STOP ERROR] {type(e).__name__}: {e}", flush=True)
+        traceback.print_exc()
+        return False
+    finally:
+        remaining = channels_stopping_pings.get(channel_id, 1) - 1
+        if remaining > 0:
+            channels_stopping_pings[channel_id] = remaining
+        else:
+            channels_stopping_pings.pop(channel_id, None)
+    return True
+
+
+def stop_ping_schedule_by_id(ping_id: str, next_ping_at: Optional[str] = None) -> bool:
+    """Stop one active schedule row; True when a row was actually stopped.
+
+    Only a row that is still active and on is stopped: a !mquiet, !mstopday or
+    !mtoday that stopped it after the scheduler fetched it must not trigger a
+    second stop or an orphan notice. With next_ping_at, only the row version that was fetched is stopped: a
+    concurrent !mtoday/!mping upsert re-arms the row with a new next_ping_at, and
+    that fresh schedule must not be disabled by a stale stop.
+    """
+    if supabase is None:
+        return False
+    query = (
+        supabase.table("metiche_ping_schedules")
+        .update({
+            "status": "stopped",
+            "is_on": False,
+            "updated_at": local_now().isoformat(),
+        })
+        .eq("id", ping_id)
+        .eq("status", "active")
+        .eq("is_on", True)
+    )
+    if next_ping_at is not None:
+        query = query.eq("next_ping_at", next_ping_at)
+    return bool(response_rows(query.execute()))
+
+
+DEFAULT_PING_PROMPT = "¿Qué onda? What changed since the last time marker?"
+
+
+def ping_owner_session(ping: Row, sessions: Dict[int, "TimeSession"]) -> Optional["TimeSession"]:
+    """The live session this schedule belongs to, or None when it is orphaned."""
+    session = sessions.get(int(ping["channel_id"]))
+    if session is None or session.person != ping.get("person"):
+        return None
+    return session
+
+
+def ping_mention(user_id: Any) -> str:
+    """'<@123> ' for a numeric Discord id, '' otherwise (legacy rows, missing ids)."""
+    text = str(user_id or "").strip()
+    return f"<@{text}> " if text.isdigit() else ""
+
+
+def format_ping_prompt(ping: Row) -> str:
+    return ping_mention(ping.get("user_id")) + (ping.get("prompt") or DEFAULT_PING_PROMPT)
+
+
+def format_orphaned_ping_notice(ping: Row) -> str:
+    return (
+        ping_mention(ping.get("user_id"))
+        + "Perdí el hilo de tu día (me reiniciaron o se cerró la sesión), "
+        "so I stopped your Que Onda pings. Corre `!mtoday` para arrancar otra vez."
+    )
+
+
+def counts_as_session_activity(session: "TimeSession", author_id: int) -> bool:
+    return get_person_from_discord(author_id) == session.person
     
 def fetch_ping_schedule(channel_id: int, person: str) -> Optional[Row]:
     if supabase is None:
@@ -1780,75 +1865,79 @@ class MeticheManager:
                         )
                         traceback.print_exc()
     
-                due_pings = fetch_due_pings(now)
-                print(f"[PING SCHEDULES DUE] {due_pings}", flush=True)
-    
-                for ping in due_pings:
-                    try:
-                        if int(ping["channel_id"]) in channels_waiting_for_command:
-                            continue
-    
-                        channel = self.bot.get_channel(
-                            int(ping["channel_id"])
-                        )
-    
-                        if not channel:
-                            print(
-                                f"[PING ERROR] Channel not found: {ping['channel_id']}",
-                                flush=True,
-                            )
-                            continue
-    
-                        session = active_time_sessions.get(
-                            int(ping["channel_id"])
-                        )
-    
-                        interval = int(
-                            ping.get("interval_minutes") or 120
-                        )
-    
-                        if session and session.last_activity_timestamp:
-                            last_activity = parse_iso(
-                                session.last_activity_timestamp
-                            )
-    
-                            idle_minutes = (
-                                local_now() - last_activity
-                            ).total_seconds() / 60
-    
-                            if idle_minutes < interval:
-                                advance_ping_schedule(
-                                    ping["id"],
-                                    interval,
-                                )
-                                continue
-    
-                        prompt = (
-                            ping.get("prompt")
-                            or "¿Qué onda? What changed since the last time marker?"
-                        )
-
-                        if session:
-                            session.awaiting_checkin_response = True
-                            session.last_checkin_focus = session.active_task
-    
-                        await cast(discord.abc.Messageable, channel).send(prompt)
-    
-                        advance_ping_schedule(
-                            ping["id"],
-                            interval,
-                        )
-    
-                    except Exception as e:
-                        print(
-                            f"[PING ERROR] {type(e).__name__}: {e}",
-                            flush=True,
-                        )
-                        traceback.print_exc()
+                await self.process_due_pings(now)
     
             except Exception as e:
                 print(
                     f"[METICHE LOOP ERROR] {type(e).__name__}: {e}",
+                    flush=True,
+                )
+                traceback.print_exc()
+
+    async def process_due_pings(self, now: datetime) -> None:
+        """Send one scheduler tick's due Que Onda pings; stop the ones whose session is gone."""
+        due_pings = fetch_due_pings(now)
+        print(f"[PING SCHEDULES DUE] {due_pings}", flush=True)
+
+        for ping in due_pings:
+            try:
+                channel_id = int(ping["channel_id"])
+                if channel_id in channels_stopping_pings:
+                    # A stop is in flight; the row is retried next tick if it survives.
+                    continue
+
+                waiting_for_command = channel_id in channels_waiting_for_command
+                channel = self.bot.get_channel(channel_id)
+                session = ping_owner_session(ping, active_time_sessions)
+
+                if session is None:
+                    # Stop by row id: a legacy row with no person would make a
+                    # per-person stop a channel-wide one. Stop it even when the
+                    # channel is gone, so it is not fetched again every tick.
+                    stopped = await asyncio.to_thread(
+                        stop_ping_schedule_by_id, ping["id"], ping.get("next_ping_at")
+                    )
+                    # Not stopped means the row was re-armed while we waited
+                    # (a new session): leave it, and do not tell its owner to restart.
+                    # A channel parked on a wait_for prompt gets no notice, but its row is still stopped.
+                    if stopped and channel and not waiting_for_command:
+                        await cast(discord.abc.Messageable, channel).send(
+                            format_orphaned_ping_notice(ping)
+                        )
+                    continue
+
+                if waiting_for_command:
+                    continue
+
+                if not channel:
+                    print(
+                        f"[PING ERROR] Channel not found: {ping['channel_id']}",
+                        flush=True,
+                    )
+                    continue
+
+                messageable = cast(discord.abc.Messageable, channel)
+
+                interval = int(ping.get("interval_minutes") or 120)
+
+                if session.last_activity_timestamp:
+                    last_activity = parse_iso(session.last_activity_timestamp)
+                    idle_minutes = (local_now() - last_activity).total_seconds() / 60
+
+                    if idle_minutes < interval:
+                        advance_ping_schedule(ping["id"], interval)
+                        continue
+
+                session.awaiting_checkin_response = True
+                session.last_checkin_focus = session.active_task
+
+                await messageable.send(format_ping_prompt(ping))
+
+                advance_ping_schedule(ping["id"], interval)
+
+            except Exception as e:
+                print(
+                    f"[PING ERROR] {type(e).__name__}: {e}",
                     flush=True,
                 )
                 traceback.print_exc()
@@ -2565,8 +2654,10 @@ def register_metiche(bot: commands.Bot):
         if lower.startswith("ping ") or lower.startswith("pings "):
             raw_interval = re.sub(r"^pings?\s+", "", raw, flags=re.IGNORECASE).strip().lower()
             if raw_interval in {"none", "no", "off", "0"}:
-                stop_ping_schedules(ctx.channel.id)
-                await ctx.send("🔕 Que Onda pings are off for this channel.")
+                if not await stop_ping_schedules_off_loop(ctx.channel.id, session.person):
+                    await ctx.send("No pude apagar los pings, intenta otra vez.")
+                    return True
+                await ctx.send(f"🔕 Que Onda pings are off for {session.person} in this channel.")
                 return True
             try:
                 interval = int(raw_interval)
@@ -2994,7 +3085,7 @@ def register_metiche(bot: commands.Bot):
             "`!mtoday` — start today's work session\n"
             "`!mshow` — show today's task list\n"
             "`!mstopday` — stop today's work session\n"
-            "`!mquiet` — stop active Que Onda pings\n\n"
+            "`!mquiet` — stop your Que Onda pings in this channel (`!mquiet all` for everyone)\n\n"
     
             "**Routines & Wakeups**\n"
             "`!mroutine` — view or edit routines\n"
@@ -3038,6 +3129,7 @@ def register_metiche(bot: commands.Bot):
         This command saves the mission; !mbraindump and !mtoday build the work.
         """
         active_time_sessions.pop(ctx.channel.id, None)
+        await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
 
         def check(message: discord.Message) -> bool:
             return (
@@ -3220,6 +3312,7 @@ def register_metiche(bot: commands.Bot):
     @bot.command(name="mschedule")
     async def mschedule(ctx: commands.Context):
         active_time_sessions.pop(ctx.channel.id, None)
+        await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
         metiche = get_metiche()
         if metiche is None:
             await ctx.send("Metiche isn’t initialized yet.")
@@ -3491,6 +3584,7 @@ def register_metiche(bot: commands.Bot):
     @bot.command(name="mtoday")
     async def mtoday(ctx: commands.Context):
         active_time_sessions.pop(ctx.channel.id, None)
+        await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
     
         metiche = get_metiche()
         if metiche is None:
@@ -3745,8 +3839,11 @@ def register_metiche(bot: commands.Bot):
 
     @bot.command(name="mstopday")
     async def mstopday(ctx: commands.Context):
-        stop_ping_schedules(ctx.channel.id)
         session = active_time_sessions.get(ctx.channel.id)
+        await stop_ping_schedules_off_loop(
+            ctx.channel.id,
+            session.person if session else get_person_from_discord(ctx.author.id),
+        )
 
         if not session:
             await ctx.send("No active time session was running.")
@@ -3763,9 +3860,16 @@ def register_metiche(bot: commands.Bot):
         await ctx.send(f"Stopped today’s time session.\nTotal accounted: {payload['total_label']}\nBlocks logged: {payload['blocks_logged']}")
 
     @bot.command(name="mquiet")
-    async def mquiet(ctx: commands.Context):
-        stop_ping_schedules(ctx.channel.id)
-        await ctx.send("Okay. I stopped the check-in pings.")
+    async def mquiet(ctx: commands.Context, scope: str = ""):
+        everyone = scope.strip().lower() == "all"
+        person = None if everyone else get_person_from_discord(ctx.author.id)
+        if not await stop_ping_schedules_off_loop(ctx.channel.id, person):
+            await ctx.send("No pude apagar los pings, intenta otra vez.")
+            return
+        if everyone:
+            await ctx.send("Listo, apagué los Que Onda pings de todo el canal.")
+        else:
+            await ctx.send("Listo, apagué tus Que Onda pings en este canal.")
         
     @bot.command(name="mtasks")
     async def mtasks(ctx: commands.Context, *, lookup: str = ""):
@@ -3977,7 +4081,7 @@ def register_metiche(bot: commands.Bot):
             return
         
         session = active_time_sessions.get(message.channel.id)
-        if session:
+        if session and counts_as_session_activity(session, message.author.id):
             session.last_activity_timestamp = local_now().isoformat()
         
         if message.content.startswith("!"):
