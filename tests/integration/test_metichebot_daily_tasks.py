@@ -10,16 +10,20 @@ UNKNOWN_ID = 900000000000000004
 CHANNEL_ID = 910000000000000004
 
 
-def _heaven_rows(db):
+def _tasks_for(db, calendar_key):
     rows = (
         db.table("daily_tasks")
         .select("task,completed")
-        .eq("calendar_key", "heaven")
+        .eq("calendar_key", calendar_key)
         .eq("date", DATE)
         .execute()
         .data
     )
     return sorted((r["task"], r["completed"]) for r in rows)
+
+
+def _heaven_rows(db):
+    return _tasks_for(db, "heaven")
 
 
 def _seed_heaven(factories):
@@ -34,8 +38,6 @@ async def _braindump(metiche_bot, make_ctx, script_replies, author_id):
     return queue
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="bug #4 open: unknown Discord users read and overwrite Heaven's daily tasks")
 async def test_unknown_user_braindump_leaves_heaven_tasks_untouched(
     metiche_bot, make_ctx, script_replies, factories, db
 ):
@@ -43,6 +45,34 @@ async def test_unknown_user_braindump_leaves_heaven_tasks_untouched(
 
     await _braindump(metiche_bot, make_ctx, script_replies, UNKNOWN_ID)
 
+    assert _heaven_rows(db) == [("Heaven seeded task A", False), ("Heaven seeded task B", True)]
+
+
+async def test_unknown_user_braindump_writes_own_key(metiche_bot, make_ctx, script_replies, factories, db):
+    _seed_heaven(factories)
+
+    await _braindump(metiche_bot, make_ctx, script_replies, UNKNOWN_ID)
+
+    assert _tasks_for(db, f"unknown:{UNKNOWN_ID}") == [("fix the gate", False)]
+
+
+async def test_unknown_user_mshow_does_not_show_heaven_tasks(metiche_bot, make_ctx, factories):
+    _seed_heaven(factories)
+    ctx = make_ctx(author_id=UNKNOWN_ID, channel_id=CHANNEL_ID)
+
+    await metiche_bot.get_command("mshow").callback(ctx)
+
+    assert "Heaven seeded task A" not in ctx.sent_text
+    assert "Heaven seeded task B" not in ctx.sent_text
+
+
+async def test_unassigned_person_writes_nothing(bot_modules, factories, db):
+    _seed_heaven(factories)
+    metichebot = bot_modules["metichebot"]
+
+    metichebot.replace_daily_tasks("Unassigned", DATE, [{"text": "x", "done": False}])
+
+    assert metichebot.load_daily_tasks("Unassigned", DATE) == []
     assert _heaven_rows(db) == [("Heaven seeded task A", False), ("Heaven seeded task B", True)]
 
 
