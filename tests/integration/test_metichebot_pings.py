@@ -224,6 +224,22 @@ async def test_stop_does_not_disable_schedule_rearmed_while_in_flight(metiche_bo
     assert channel.sent == []
 
 
+async def test_stop_sends_no_notice_for_row_stopped_while_in_flight(metiche_bot, bot_modules, db, monkeypatch):
+    row = _schedule(db, "Heaven", HEAVEN_ID)
+    channel = _channel(metiche_bot, monkeypatch)
+    metichebot = bot_modules["metichebot"]
+    # The tick fetched the row, then !mquiet stopped it before the worker ran.
+    db.table("metiche_ping_schedules").update(
+        {"status": "stopped", "is_on": False}
+    ).eq("id", row["id"]).execute()
+    monkeypatch.setattr(metichebot, "fetch_due_pings", lambda now: [row])
+
+    await _tick(metiche_bot, bot_modules)
+
+    assert _row(db, row["id"])["status"] == "stopped"
+    assert channel.sent == []
+
+
 async def test_mengine_still_prompts_when_ping_stop_fails(
     metiche_bot, bot_modules, make_ctx, script_replies, monkeypatch
 ):

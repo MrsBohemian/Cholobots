@@ -86,8 +86,3 @@ def config_module(monkeypatch):
     for name in set(sys.modules) - before:
         if _is_project_module(name):
             del sys.modules[name]
-
-
-@pytest.fixture
-def metichebot(monkeypatch):
-    yield from _import_bot(monkeypatch, "bots.metichebot")

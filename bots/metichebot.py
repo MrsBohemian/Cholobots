@@ -1201,9 +1201,11 @@ async def stop_ping_schedules_off_loop(channel_id: int, person: Optional[str] = 
 
 
 def stop_ping_schedule_by_id(ping_id: str, next_ping_at: Optional[str] = None) -> bool:
-    """Stop one schedule row; True when a row was actually stopped.
+    """Stop one active schedule row; True when a row was actually stopped.
 
-    With next_ping_at, only the row version that was fetched is stopped: a
+    Only a row that is still active and on is stopped: a !mquiet, !mstopday or
+    !mtoday that stopped it after the scheduler fetched it must not trigger a
+    second stop or an orphan notice. With next_ping_at, only the row version that was fetched is stopped: a
     concurrent !mtoday/!mping upsert re-arms the row with a new next_ping_at, and
     that fresh schedule must not be disabled by a stale stop.
     """
@@ -1217,6 +1219,8 @@ def stop_ping_schedule_by_id(ping_id: str, next_ping_at: Optional[str] = None) -
             "updated_at": local_now().isoformat(),
         })
         .eq("id", ping_id)
+        .eq("status", "active")
+        .eq("is_on", True)
     )
     if next_ping_at is not None:
         query = query.eq("next_ping_at", next_ping_at)
