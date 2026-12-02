@@ -64,6 +64,11 @@ def chismebot(monkeypatch):
 
 
 @pytest.fixture
+def guardabot(monkeypatch):
+    yield from _import_bot(monkeypatch, "bots.guardabot")
+
+
+@pytest.fixture
 def config_module(monkeypatch):
     """Returns a loader that imports config under a clean AI environment; extra setenv calls go before it."""
     import dotenv
