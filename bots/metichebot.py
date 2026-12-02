@@ -773,7 +773,7 @@ def insert_crudo_labor_entry(
     return (response_rows(response) or [None])[0]
 
 
-def record_time_block(
+async def record_time_block(
     session: TimeSession,
     now: datetime,
     activity: str,
@@ -806,7 +806,9 @@ def record_time_block(
 
     if session.crudo_project_id and duration > 0:
         try:
-            insert_crudo_labor_entry(
+            # Sync Supabase insert: keep it off the event loop (CLAUDE.md, Blocking I/O).
+            await asyncio.to_thread(
+                insert_crudo_labor_entry,
                 project_id=session.crudo_project_id,
                 task_id=session.crudo_task_id if task_scoped else None,
                 worker=session.person,
@@ -2219,7 +2221,7 @@ def register_metiche(bot: commands.Bot):
 
         now = local_now()
         # Every segment closed while drifting is project time, not time on the planned task.
-        block = record_time_block(
+        block = await record_time_block(
             session,
             now,
             activity_text,
@@ -2373,7 +2375,7 @@ def register_metiche(bot: commands.Bot):
             previous_focus = session.active_task
         
             now = local_now()
-            block = record_time_block(
+            block = await record_time_block(
                 session,
                 now,
                 explanation,
@@ -2805,7 +2807,7 @@ def register_metiche(bot: commands.Bot):
             previous_focus = session.active_task
         
             now = local_now()
-            block = record_time_block(
+            block = await record_time_block(
                 session,
                 now,
                 explanation,
@@ -3744,10 +3746,11 @@ def register_metiche(bot: commands.Bot):
         if not session:
             await ctx.send("No active time session was running.")
             return
-        if session.setup_complete and session.current_state != "paused":
+        if session.setup_complete and session.active_task:
             # Log the stretch since the last marker before the session goes away;
             # log_raw_time_block finds the session by channel and pushes the final payload.
-            # A pause already closed the work segment; log_raw_time_block keeps a drift stretch off the task.
+            # No active_task means pause or done already closed the work segment and
+            # nothing is being worked on; log_raw_time_block keeps a drift stretch off the task.
             close_focus_timer(session)
             await log_raw_time_block(ctx, "stop day", source="stopday")
         active_time_sessions.pop(ctx.channel.id, None)

@@ -37,6 +37,7 @@ def _linked_session(bot_modules, project, task):
     session.crudo_project_name = project["project_name"]
     session.crudo_task_id = task["id"]
     session.crudo_task_name = task["task_name"]
+    session.active_task = task["task_name"]
     bot_modules["metichebot"].active_time_sessions[CHANNEL_ID] = session
     return session
 
@@ -208,7 +209,27 @@ async def test_mstopday_while_paused_logs_no_work(
     task = _first_task(db, project)
     session = _linked_session(bot_modules, project, task)
     session.current_state = "paused"
+    session.active_task = None
     session.paused_task = task["task_name"]
+    chicago_clock(STOP)
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+
+    await metiche_bot.get_command("mstopday").callback(ctx)
+
+    assert _labor_entries(db, project) == []
+    assert session.blocks == []
+    assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
+
+
+async def test_mstopday_while_waiting_for_next_task_logs_no_work(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
+):
+    # `done` clears active_task but leaves current_state "active"; the wait is not work.
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.current_state = "active"
+    session.active_task = None
     chicago_clock(STOP)
     ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
 
