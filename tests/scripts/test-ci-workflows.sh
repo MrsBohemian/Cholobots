@@ -141,6 +141,15 @@ check_common integration
 INTEGRATION=$(strip_comments "$WORKFLOWS/integration.yml" 2>/dev/null || true)
 MAKE_CLI_VERSION=$(sed -nE 's/^SUPABASE_CLI_VERSION := ([0-9.]+)$/\1/p' "$REPO_ROOT/Makefile")
 expect_match "$INTEGRATION" 'uses: supabase/setup-cli@[0-9a-f]{40}$' "integration.yml: installs the CLI with supabase/setup-cli"
+# supabase-db-push.yml installs the same CLI; both must use one setup-cli pin
+# so neither drifts back to a retired Node runtime (bug #399).
+SETUP_CLI_PIN=$(grep -oE 'supabase/setup-cli@[^[:space:]]+' "$WORKFLOWS/integration.yml" | sort -u)
+DB_PUSH_SETUP_CLI_PIN=$(grep -oE 'supabase/setup-cli@[^[:space:]]+' "$WORKFLOWS/supabase-db-push.yml" 2>/dev/null | sort -u || true)
+if [ -n "$SETUP_CLI_PIN" ] && [ "$DB_PUSH_SETUP_CLI_PIN" = "$SETUP_CLI_PIN" ]; then
+    pass "supabase-db-push.yml: uses integration.yml's setup-cli pin"
+else
+    fail "supabase-db-push.yml: uses integration.yml's setup-cli pin (integration '${SETUP_CLI_PIN:-none}', db-push '${DB_PUSH_SETUP_CLI_PIN:-none}')"
+fi
 CLI_VERSION=$(sed -nE 's/^[[:space:]]+version: ([0-9][0-9.]*)$/\1/p' <<< "$INTEGRATION")
 if [ -n "$MAKE_CLI_VERSION" ] && [ "$CLI_VERSION" = "$MAKE_CLI_VERSION" ]; then
     pass "integration.yml: pins the Supabase CLI to the Makefile's $MAKE_CLI_VERSION"

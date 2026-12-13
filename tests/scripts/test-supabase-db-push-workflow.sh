@@ -82,6 +82,13 @@ else
 fi
 
 expect_line "version: 2.121.0" "Supabase CLI pinned to 2.121.0"
+# A tag such as @v1 resolves to the node20 JavaScript action GitHub retired;
+# the commit pin is the composite v3 action integration.yml uses (bug #399).
+if grep -qE '^[[:space:]]+- uses: supabase/setup-cli@[0-9a-f]{40}$' <<< "$BODY"; then
+    pass "supabase/setup-cli is pinned to a full commit SHA"
+else
+    fail "supabase/setup-cli is pinned to a full commit SHA"
+fi
 expect_line "contents: read" "permissions are contents: read"
 expect_line "cancel-in-progress: false" "concurrency never cancels a running push"
 expect_line "group: supabase-db-push" "concurrency group supabase-db-push"
