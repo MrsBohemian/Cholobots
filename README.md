@@ -97,7 +97,7 @@ If a reset fails on a seed statement, the seed has drifted from the migrations: 
 
 ### Linking to the hosted project (owner only)
 
-Owner only, once per machine. `supabase login` stores the access token in the CLI's own home-directory or keychain storage (or export `SUPABASE_ACCESS_TOKEN` through direnv); it never goes in the repo. Then `supabase link --project-ref <hosted project ref>` (it prompts for the database password). The link state lives in `supabase/.temp/`, which is git-ignored. Do not run `supabase db push` or any other write against the hosted project; migrations reach it only through the gated workflow in [docs/database-migrations.md](docs/database-migrations.md).
+Owner only, once per machine. `supabase login` stores the access token in the CLI's own home-directory or keychain storage (or export `SUPABASE_ACCESS_TOKEN` through direnv); it never goes in the repo. Then `supabase link --project-ref <hosted project ref>`; with CLI 2.121.0 the access token is enough, since the CLI uses a temporary login role and needs no database password. The link state lives in `supabase/.temp/`, which is git-ignored. Do not run `supabase db push` or any other write against the hosted project outside the go-live checklist; migrations reach it only through the gated workflow in [docs/database-migrations.md](docs/database-migrations.md).
 
 ## Running the bot
 

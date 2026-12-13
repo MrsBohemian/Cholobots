@@ -105,12 +105,29 @@ else
     fail "dry-run and check-push-plan come before Push migrations"
 fi
 
-# Fresh runner: link must get the password explicitly and fail fast without it.
-check_link() { grep -qE 'supabase link .*--password "\$SUPABASE_DB_PASSWORD"' <<< "$BODY" && grep -qE '\[ -z "\$SUPABASE_DB_PASSWORD" \]' <<< "$BODY"; }
-if check_link; then
-    pass "supabase link gets the password explicitly and fails fast when it is missing"
+# Fresh runner: link needs only the access token and the project ref (the CLI
+# 2.121.0 uses a temporary login role); the password is passed when it is set.
+LINK=$(sed -n '/name: Link hosted project/,/- name:/p' <<< "$BODY")
+if grep -qE '\[ -z "\$SUPABASE_PROJECT_REF" \]' <<< "$LINK" && grep -qE '\[ -z "\$SUPABASE_ACCESS_TOKEN" \]' <<< "$LINK"; then
+    pass "link fails fast when the project ref or access token is missing"
 else
-    fail "supabase link gets the password explicitly and fails fast when it is missing"
+    fail "link fails fast when the project ref or access token is missing"
+fi
+if grep -qE '\[ -z "\$SUPABASE_DB_PASSWORD" \]' <<< "$LINK"; then
+    fail "link does not require SUPABASE_DB_PASSWORD"
+else
+    pass "link does not require SUPABASE_DB_PASSWORD"
+fi
+if grep -qE 'if \[ -n "\$SUPABASE_DB_PASSWORD" \]' <<< "$LINK" && grep -qE -- '--password "\$SUPABASE_DB_PASSWORD"' <<< "$LINK"; then
+    pass "link passes --password only when SUPABASE_DB_PASSWORD is set"
+else
+    fail "link passes --password only when SUPABASE_DB_PASSWORD is set"
+fi
+CLI_CALLS=$(grep -E '(^|[[:space:]])supabase (link|db|migration)( |$)' <<< "$DBPUSH" || true)
+if [ -n "$CLI_CALLS" ] && ! grep -vqE '</dev/null' <<< "$CLI_CALLS"; then
+    pass "every supabase command reads stdin from /dev/null, so none can hang on a prompt"
+else
+    fail "every supabase command reads stdin from /dev/null, so none can hang on a prompt"
 fi
 
 # Credentials only via the secrets context; never a literal.

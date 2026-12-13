@@ -46,11 +46,11 @@ Everything the change needs, not only DDL: tables, columns, indexes, constraints
 The push workflow ships gated closed:
 
 - The `db-push` job runs only when the repository variable `SUPABASE_DB_PUSH_ENABLED` is `true`; otherwise the `gate-closed` job records a notice. The variable does not exist yet; only Heaven, the repo owner, can set it.
-- The job uses the protected `supabase-production` environment, with Jon as required reviewer. Its secrets (`SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`, `SUPABASE_DB_PASSWORD`) are environment secrets, never repository-wide. All three are required; the link step fails fast if the password or ref is missing.
+- The job uses the protected `supabase-production` environment, with Jon as required reviewer. Its secrets are environment secrets, never repository-wide. `SUPABASE_ACCESS_TOKEN` and `SUPABASE_PROJECT_REF` are required, and the link step fails fast without them. `SUPABASE_DB_PASSWORD` is optional and not set: Supabase CLI 2.121.0 links, dumps, repairs and pushes with the access token alone, through a temporary login role ("Initialising login role..."). When the secret is set, the link step passes it as `--password`. Every `supabase` command in the job reads stdin from `/dev/null`, so a missing password can never leave the runner waiting on a prompt.
 - Runs queue (no cancel) so a push in flight is never interrupted.
 - The workflow must never gain a `pull_request` or `pull_request_target` trigger: the repo is public and the job holds production credentials.
 
-Current state: switched off. No production writes until Jon explicitly allows them. While the gate is closed, merged migrations queue up and the first push after go-live applies all of them.
+Current state: switched off. The hosted project records the baseline `20261109194905` as applied, and its schema matches the baseline (no drift). No production writes until Jon explicitly allows them. While the gate is closed, merged migrations queue up and the first push after go-live applies all of them.
 
 `SUPABASE_ACCESS_TOKEN` is a personal Supabase token with account-wide power. It lives only as an environment secret limited to `main` and gated by Jon's approval.
 
@@ -58,14 +58,20 @@ The first migration the hosted project will receive is `20261110020959_rehearsal
 
 ## 6. Go-live checklist
 
-Starts only when Jon allows production writes.
+Every step that touches the hosted project is run by an agent in a session Jon supervises, with his Supabase CLI login, and Jon gives an explicit go before each live write. Read-only steps (`migration list --linked`, `db dump --linked`, `db push --dry-run`) need no separate go; `migration repair`, `db push` and the workflow dispatch do. Agents never touch the hosted project outside such a session.
 
-1. Heaven creates the `supabase-production` environment (Jon as required reviewer, deployment limited to `main`) and its secrets.
-2. Jon runs a read-only drift check: a fresh `supabase db dump --linked --schema public` diffed against `20261109194905_remote_baseline.sql`.
-3. The hosted project does not record the baseline as applied. Jon runs `supabase migration repair --status applied 20261109194905`, then `supabase migration list --linked`, then `supabase db push --dry-run 2>&1` piped into `python3 scripts/supabase_migrations.py check-push-plan -` (the CLI prints the plan to stderr, so `2>&1` is required). Only the rehearsal migration (and later ones) may be pending. Without the repair, the workflow's guard fails the run.
-4. Heaven sets `SUPABASE_DB_PUSH_ENABLED` to `true`.
-5. Jon dispatches the workflow, approves the environment run and verifies the result.
-6. A one-line migration merged through a PR proves the merge trigger.
+Done:
+
+- The `supabase-production` environment exists (Jon as required reviewer, deployment limited to `main`) with `SUPABASE_ACCESS_TOKEN` and `SUPABASE_PROJECT_REF`. No database password is needed (section 5).
+- Drift check: a fresh `supabase db dump --linked --schema public` matches `20261109194905_remote_baseline.sql`.
+- The hosted project records the baseline as applied (`supabase migration repair --status applied 20261109194905`), so the workflow's guard passes.
+
+Remaining:
+
+1. Confirm the plan: `supabase migration list --linked`, then `supabase db push --dry-run 2>&1` piped into `python3 scripts/supabase_migrations.py check-push-plan -` (the CLI prints the plan to stderr, so `2>&1` is required). Only the rehearsal migration (and later ones) may be pending.
+2. Heaven sets `SUPABASE_DB_PUSH_ENABLED` to `true`.
+3. With Jon's go, the workflow is dispatched; Jon approves the environment run and the result is verified with `supabase migration list --linked`.
+4. A one-line migration merged through a PR proves the merge trigger.
 
 ## 7. Turning it off
 

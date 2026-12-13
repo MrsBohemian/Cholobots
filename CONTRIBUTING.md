@@ -10,7 +10,9 @@ Ownership and licensing terms are still pending.
 - Growth Garage collaborators get write access to both repositories (today: `bigjonroberts`).
   Heaven adds and removes collaborators.
 - The Claude Code agent pipeline works under Jon's GitHub account. Agents never receive the hosted
-  Supabase keys or the production Discord token.
+  Supabase keys or the production Discord token. They touch the hosted project only in a session
+  Jon supervises, with his Supabase CLI login and his go before each live write
+  ([docs/database-migrations.md](docs/database-migrations.md), section 6).
 - The `Alterna-Dev-Studio/Cholobots` fork is a mirror. Changes land only through pull requests
   opened in `MrsBohemian/Cholobots`.
 
