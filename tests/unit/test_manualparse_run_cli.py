@@ -1,5 +1,5 @@
 # ABOUTME: Tests `manualparse run`: settings warnings, model wiring, template pass-through and the summary line.
-# ABOUTME: The settings loader and model class are replaced; no client is built and nothing leaves the process.
+# ABOUTME: The settings loader, the OpenAI client class and the model class are replaced; nothing leaves the process.
 import json
 
 import pytest
@@ -33,10 +33,20 @@ def _reply(name, arguments):
     return ModelReply(None, (call,), 10, 5, 0, 0.02, "fake/model")
 
 
+class RecordingClient:
+    """Stands in for openai.OpenAI, which run imports at call time; it records the arguments and does nothing."""
+
+    built: list[dict] = []
+
+    def __init__(self, **kwargs):
+        RecordingClient.built.append(kwargs)
+
+
 class ScriptedModel:
     built: list[tuple] = []
 
     def __init__(self, client, model, base_url):
+        assert isinstance(client, RecordingClient)
         ScriptedModel.built.append((model, base_url))
         self.script = [_reply("check", {"draft": DRAFT}), _reply("submit", {"draft": DRAFT})]
 
@@ -56,7 +66,9 @@ def pdf_path(tmp_path):
 def _install(monkeypatch, *, base_url="https://openrouter.ai/api/v1", model="m", model_from_fallback=False):
     settings = ManualSettings("unit-dummy", base_url, model, model_from_fallback)
     ScriptedModel.built = []
+    RecordingClient.built = []
     monkeypatch.setattr(cli, "load_manual_settings", lambda: settings)
+    monkeypatch.setattr("openai.OpenAI", RecordingClient)
     monkeypatch.setattr(cli, "OpenAIChatModel", ScriptedModel)
 
 
@@ -74,6 +86,7 @@ def test_run_submits_and_prints_a_summary(monkeypatch, pdf_path, tmp_path, capsy
     assert str(out) in captured.out
     assert captured.err == ""
     assert ScriptedModel.built == [("m", "https://openrouter.ai/api/v1")]
+    assert RecordingClient.built == [{"api_key": "unit-dummy", "base_url": "https://openrouter.ai/api/v1"}]
 
 
 def test_run_warns_when_the_model_is_the_ai_model_fallback(monkeypatch, pdf_path, tmp_path, capsys):

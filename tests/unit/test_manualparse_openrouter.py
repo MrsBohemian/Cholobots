@@ -1,8 +1,9 @@
 # ABOUTME: Pins the OpenRouter adapter's request body and reply mapping against a recording stand-in.
-# ABOUTME: No network: client.chat.completions.create is replaced, so no call is made or paid for.
+# ABOUTME: No network: chat.completions.create is replaced and every other request hits a refusing transport.
 import json
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 from openai import OpenAI
 from openai.types.chat import ChatCompletion
@@ -47,8 +48,15 @@ class RecordingCompletions:
         return self.response
 
 
+def _refuse(request: httpx2.Request) -> httpx2.Response:
+    raise AssertionError(f"unit tests must not open network connections: {request.method} {request.url}")
+
+
 def _model(response, base_url=OPENROUTER):
-    client = OpenAI(api_key="unit-dummy", base_url=base_url)
+    # The adapter is typed to take an OpenAI client. Only chat.completions.create is replaced; any other
+    # endpoint the adapter might call hits this transport and fails instead of reaching the provider.
+    offline = httpx2.Client(transport=httpx2.MockTransport(_refuse))
+    client = OpenAI(api_key="unit-dummy", base_url=base_url, http_client=offline, max_retries=0)
     recorder = RecordingCompletions(response)
     setattr(client.chat, "completions", SimpleNamespace(create=recorder.create))
     return openrouter.OpenAIChatModel(client, "anthropic/claude-sonnet-5.5", base_url), recorder

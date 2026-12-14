@@ -108,3 +108,6 @@ def test_cli_export_over_long_line_exits_two(tmp_path, capsys):
     punchlist = tmp_path / "punchlist.md"
     punchlist.write_text(_doc("q" * 2000))
     assert main(["export", str(punchlist)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("manualparse:")

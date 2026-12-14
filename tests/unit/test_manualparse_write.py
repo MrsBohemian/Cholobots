@@ -166,3 +166,6 @@ def test_cli_write_makes_files(tmp_path, capsys):
 
 def test_cli_write_with_missing_draft_exits_two(tmp_path, capsys):
     assert main(["write", str(tmp_path / "nope.json"), "--out", str(tmp_path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("manualparse:") and "nope.json" in captured.err

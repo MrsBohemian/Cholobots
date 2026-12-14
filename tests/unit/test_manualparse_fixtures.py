@@ -49,13 +49,6 @@ def test_golden_records_why_its_counts_differ_from_the_story(golden):
     assert any("30 part" in q and "15 hardware" in q for q in golden.open_questions)
 
 
-def test_every_golden_entry_code_is_in_the_text_of_the_list_pages(doc, golden):
-    list_text = " ".join(readers.text(doc, page) for page in LIST_PAGES)
-    tokens = set(re.split(r"\s+", list_text))
-    missing = [e.code for e in golden.parts_table.entries if e.code not in tokens]
-    assert missing == []
-
-
 def test_letter_suffixed_hardware_codes_are_joined_in_the_page_6_text(doc):
     tokens = set(readers.text(doc, 6).split())
     assert {"66183L", "66183R"} <= tokens

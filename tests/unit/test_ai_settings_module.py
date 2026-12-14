@@ -28,14 +28,13 @@ def test_ai_settings_imports_without_env_or_dotenv(monkeypatch):
         raise AssertionError("ai_settings must not load .env")
 
     monkeypatch.setattr(dotenv, "load_dotenv", boom)
-    before = set(sys.modules)
-    try:
-        module = importlib.import_module("ai_settings")
-        assert module.resolve_manual_model(manual_model=None, model=None) == module.DEFAULT_AI_MODEL
-    finally:
-        for name in set(sys.modules) - before:
-            if name == "ai_settings":
-                del sys.modules[name]
+    # Other test modules import tools.manualparse (and so ai_settings) at collection; drop the cached
+    # copies so this import really runs the module body. monkeypatch puts the originals back afterwards.
+    for name in ("ai_settings", "config"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    module = importlib.import_module("ai_settings")
+    assert "config" not in sys.modules
+    assert module.resolve_manual_model(manual_model=None, model=None) == module.DEFAULT_AI_MODEL
 
 
 def test_config_reexports_the_same_objects(config_module):

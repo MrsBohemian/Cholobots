@@ -62,7 +62,18 @@ def test_load_manual_settings_loads_dotenv_with_override_then_reads_env(monkeypa
     )
 
 
-def test_importing_the_settings_module_does_not_import_config():
+def test_importing_the_settings_module_does_not_import_config(monkeypatch):
+    import importlib
     import sys
+
+    import tools.manualparse
+
+    # The module is already cached from this file's top-level import, so drop it (and what it could pull
+    # in) and import it again; monkeypatch restores sys.modules and the package attribute afterwards.
+    monkeypatch.setattr(tools.manualparse, "settings", settings)
+    for name in ("config", "ai_settings", "tools.manualparse.settings"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+
+    importlib.import_module("tools.manualparse.settings")
 
     assert "config" not in sys.modules
