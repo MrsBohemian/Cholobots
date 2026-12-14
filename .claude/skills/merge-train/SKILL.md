@@ -92,7 +92,7 @@ The script detected a build failure or unresolved review comments and needs agen
    - `details.failing_checks` — list of failing CI check names (for build actions)
    - `details.comment_count` — number of unresolved comment threads (for comment actions)
    - `details.pre_rebase_ref` (for post-rebase failures) — commit ref for rollback
-   - `details.build_log` (for `build_post_rebase`) — path to the full output of the post-rebase local build: `python -m py_compile cholobots.py config.py db/database.py bots/*.py`, plus `python -m pytest -q` when `tests/` exists
+   - `details.build_log` (for `build_post_rebase`) — path to the full output of the post-rebase local build, run with `.venv/bin/python` (or the interpreter running the script when there is no venv): `python -m py_compile cholobots.py config.py db/database.py bots/*.py`, plus `python -m pytest -q` when `tests/` exists
    - `details.build_output_tail` (for `build_post_rebase`) — last 100 lines of that output
    - `state_file` — path to the state file for resume (this field is the canonical way to associate an action-request file with a given state)
 3. **If `action` is `remediate_build`:**

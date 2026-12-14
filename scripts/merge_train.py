@@ -64,8 +64,20 @@ REMOTE = os.environ.get("MERGE_TRAIN_REMOTE", "upstream")
 EPIC_PR_LIST_LIMIT = 1000
 # Upper bound for the all-states PR listing used to verify an integration PR's parents.
 PARENT_PR_LIST_LIMIT = 1000
-COMPILE_CHECK_CMD = "python -m py_compile cholobots.py config.py db/database.py bots/*.py"
-UNIT_TEST_CMD = "python -m pytest -q tests --ignore=tests/scripts"
+# The skill runs this script with the system python3, which has neither a bare
+# `python` on every machine nor the project's packages (pytest), so the checks use
+# the project venv that `make setup` builds, falling back to this interpreter.
+VENV_PYTHON = ".venv/bin/python"
+
+
+def check_python(venv_python=VENV_PYTHON):
+    """The interpreter for the post-rebase checks: the project venv when present."""
+    return venv_python if os.path.exists(venv_python) else sys.executable
+
+
+CHECK_PYTHON = check_python()
+COMPILE_CHECK_CMD = f"{shlex.quote(CHECK_PYTHON)} -m py_compile cholobots.py config.py db/database.py bots/*.py"
+UNIT_TEST_CMD = f"{shlex.quote(CHECK_PYTHON)} -m pytest -q tests --ignore=tests/scripts"
 
 # -- Exit codes --
 EXIT_OK = 0

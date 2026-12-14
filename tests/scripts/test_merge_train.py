@@ -15,7 +15,9 @@ from merge_train import (
     parse_args,
     gh_cmd,
     has_unit_tests,
+    check_python,
     run_build_checks,
+    CHECK_PYTHON,
     StateManager,
     extract_taiga_ref,
     match_pr_to_story_ref,
@@ -3579,7 +3581,7 @@ class TestBuildChecks:
         assert run_build_checks() == (1, "", "boom")
         assert len(calls) == 1
         # No shell expands the wildcard, so run_build_checks does it.
-        assert calls[0].startswith("python -m py_compile cholobots.py config.py db/database.py ")
+        assert calls[0].startswith(f"{CHECK_PYTHON} -m py_compile cholobots.py config.py db/database.py ")
         assert "bots/*.py" not in calls[0]
 
     def test_pytest_runs_only_when_unit_tests_exist(self, monkeypatch):
@@ -3590,7 +3592,17 @@ class TestBuildChecks:
         assert len(calls) == 1
         monkeypatch.setattr("merge_train.has_unit_tests", lambda root=".": True)
         run_build_checks()
-        assert calls[-1] == "python -m pytest -q tests --ignore=tests/scripts"
+        assert calls[-1] == f"{CHECK_PYTHON} -m pytest -q tests --ignore=tests/scripts"
+
+    def test_checks_use_the_project_venv_when_present(self, tmp_path):
+        venv_python = tmp_path / ".venv" / "bin" / "python"
+        venv_python.parent.mkdir(parents=True)
+        venv_python.write_text("")
+        assert check_python(str(venv_python)) == str(venv_python)
+
+    def test_checks_fall_back_to_this_interpreter_without_a_venv(self, tmp_path):
+        # A bare `python` is not on PATH everywhere; sys.executable always exists.
+        assert check_python(str(tmp_path / "missing")) == sys.executable
 
 
 class TestRunCmdHasNoShell:
