@@ -466,3 +466,42 @@ async def test_pending_step_prompt_numbers_match_the_reply(
     await _say(metiche_bot, monkeypatch, "2")
 
     assert session.crudo_task_id == rows[1]["id"]
+
+
+async def test_done_completed_step_name_changes_nothing(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(
+        name="Test Faucet 51", status="active", tasks_completed=1, tasks_pending=1
+    )
+    task = _task_rows(db, project)[1]
+    session = _linked_session(bot_modules, project, task)
+    session.focus_started_at = START.isoformat()
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "done Done task 1")
+
+    assert _task_statuses(db, project) == ["completed", "pending"]
+    assert session.active_task == task["task_name"]
+    assert session.crudo_task_id == task["id"]
+    assert _labor_entries(db, project) == []
+
+
+async def test_done_other_step_with_same_name_keeps_active_step(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    db.table("crudo_project_tasks").insert({
+        "project_id": project["id"], "task_name": task["task_name"],
+        "task_order": 2, "status": "pending",
+    }).execute()
+    session = _linked_session(bot_modules, project, task)
+    session.focus_started_at = START.isoformat()
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "done 2")
+
+    assert _task_statuses(db, project) == ["pending", "completed"]
+    assert session.active_task == task["task_name"]
+    assert session.crudo_task_id == task["id"]

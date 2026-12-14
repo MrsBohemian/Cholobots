@@ -754,7 +754,7 @@ class DoneTargets(NamedTuple):
     crudo_tasks: List[Row]
     daily_indexes: List[int]
     targets_active: bool
-    unmatched_number: bool
+    unmatched: bool  # names a step or item that is not open (a number, or a finished step's name)
     punch: List[Row]
 
 
@@ -783,18 +783,25 @@ def resolve_done_targets(session: "TimeSession", tasks: List[Dict[str, Any]], ta
             row = match_crudo_task(punch, target)
             if row:
                 rows = [row]
+            elif any(
+                crudo_task_is_completed(t) and normalize_task(t.get("task_name", "")) == normalize_task(target)
+                for t in punch
+            ):
+                return DoneTargets([], [], False, True, punch)
         if rows:
             names = {normalize_task(row.get("task_name", "")) for row in rows}
             daily_indexes = [
                 idx for idx, task in enumerate(tasks)
                 if not task.get("done") and normalize_task(task.get("text", "")) in names
             ]
-            targets_active = any(
-                (session.crudo_task_id and str(row.get("id")) == str(session.crudo_task_id))
-                or (active and normalize_task(row.get("task_name", "")) == active)
-                for row in rows
-            )
-            return DoneTargets(rows, daily_indexes, bool(targets_active), False, punch)
+            if session.crudo_task_id:
+                # Step names can repeat; the bound id is the running step.
+                targets_active = any(str(row.get("id")) == str(session.crudo_task_id) for row in rows)
+            else:
+                targets_active = bool(active) and any(
+                    normalize_task(row.get("task_name", "")) == active for row in rows
+                )
+            return DoneTargets(rows, daily_indexes, targets_active, False, punch)
 
     indexes = resolve_task_indexes(tasks, target)
     targets_active = bool(active) and (
@@ -2480,7 +2487,7 @@ def register_metiche(bot: commands.Bot):
         active_id = str(session.crudo_task_id or "")
         done_rows = [row for row in found.crudo_tasks if str(row.get("id")) != active_id]
         for row in done_rows:
-            set_crudo_project_task_status(str(row.get("id")), "completed")
+            await asyncio.to_thread(set_crudo_project_task_status, str(row.get("id")), "completed")
             row["status"] = "completed"
         checked_labels = []
         for idx in found.daily_indexes:
@@ -2890,8 +2897,8 @@ def register_metiche(bot: commands.Bot):
             explicit = re.sub(r"^(done|check)\s*", "", raw, flags=re.IGNORECASE).strip()
             done_indexes: Optional[List[int]] = None
             if explicit:
-                found = resolve_done_targets(session, tasks, explicit)
-                if found.unmatched_number:
+                found = await asyncio.to_thread(resolve_done_targets, session, tasks, explicit)
+                if found.unmatched:
                     await reply_no_open_item(ctx, session, explicit, found)
                     return True
                 if (found.crudo_tasks or found.daily_indexes) and not found.targets_active:
@@ -2903,7 +2910,9 @@ def register_metiche(bot: commands.Bot):
                     active_id = str(session.crudo_task_id or "")
                     for row in found.crudo_tasks:
                         if str(row.get("id")) != active_id:
-                            set_crudo_project_task_status(str(row.get("id")), "completed")
+                            await asyncio.to_thread(
+                                set_crudo_project_task_status, str(row.get("id")), "completed"
+                            )
                     done_indexes = found.daily_indexes
 
             finished_focus = session.active_task
@@ -4223,12 +4232,12 @@ def register_metiche(bot: commands.Bot):
             await handle_active_day_command(ctx, "done")
             return
         tasks = normalize_daily_items(session.daily_tasks)
-        found = resolve_done_targets(session, tasks, target)
+        found = await asyncio.to_thread(resolve_done_targets, session, tasks, target)
         if found.targets_active:
             # The finished item is the current focus: same bookkeeping as the in-session `done`.
             await handle_active_day_command(ctx, f"done {target}")
             return
-        if found.unmatched_number:
+        if found.unmatched:
             await reply_no_open_item(ctx, session, target, found)
             return
 
