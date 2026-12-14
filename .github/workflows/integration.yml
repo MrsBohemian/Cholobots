@@ -59,8 +59,17 @@ jobs:
           version: 2.121.0
       - name: Start local Supabase
         # A fresh stack applies supabase/migrations then supabase/seed.sql. Only the
-        # services the tests and the baseline schema need are started.
-        run: supabase start -x studio,postgres-meta,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
+        # services the tests and the baseline schema need are started. A start that fails
+        # (once, on PR #63: host port 54322 already in use on a fresh runner) is retried
+        # once after a clean stop, and the listening ports are printed so a repeat shows
+        # what held the port.
+        run: |
+          if ! supabase start -x studio,postgres-meta,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor; then
+            echo "::warning::supabase start failed; retrying once. Listening TCP ports:"
+            sudo ss -ltnp || true
+            supabase stop --no-backup || true
+            supabase start -x studio,postgres-meta,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
+          fi
       - name: Integration tests
         # CHOLOBOTS_INTEGRATION_REQUIRED=1 (set by the make target) fails the run
         # instead of skipping when the stack is unreachable.

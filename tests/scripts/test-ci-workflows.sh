@@ -157,6 +157,14 @@ else
     fail "integration.yml: pins the Supabase CLI to the Makefile's version (workflow '${CLI_VERSION:-none}', Makefile '${MAKE_CLI_VERSION:-none}')"
 fi
 expect_match "$INTEGRATION" 'supabase start -x ' "integration.yml: starts the local Supabase stack"
+# A failed start is retried once after a clean stop, printing the listening ports first.
+expect_match "$INTEGRATION" 'supabase stop --no-backup' "integration.yml: stops a failed stack before retrying"
+expect_match "$INTEGRATION" 'ss -ltnp' "integration.yml: prints listening ports when the start fails"
+if [ "$(grep -cE 'supabase start -x ' <<< "$INTEGRATION")" -eq 2 ]; then
+    pass "integration.yml: retries the Supabase start once"
+else
+    fail "integration.yml: retries the Supabase start once"
+fi
 for service in gotrue realtime storage-api kong postgrest; do
     expect_no_match "$(grep -E 'supabase start' <<< "$INTEGRATION")" "[ ,]$service(,|\$)" "integration.yml: keeps $service running"
 done
