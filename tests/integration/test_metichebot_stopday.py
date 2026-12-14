@@ -506,3 +506,19 @@ async def test_done_other_step_with_same_name_keeps_active_step(
     assert _task_statuses(db, project) == ["pending", "completed"]
     assert session.active_task == task["task_name"]
     assert session.crudo_task_id == task["id"]
+
+
+async def test_done_other_step_answers_a_pending_check_in(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.focus_started_at = START.isoformat()
+    session.awaiting_checkin_response = True
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "done 2")
+
+    assert session.awaiting_checkin_response is False
+    assert _task_statuses(db, project) == ["pending", "completed"]

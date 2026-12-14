@@ -2488,6 +2488,14 @@ def register_metiche(bot: commands.Bot):
         """Finish items other than the running focus; the focus, its timer and its Crudo step stay as they are."""
         active_id = str(session.crudo_task_id or "")
         done_rows = [row for row in found.crudo_tasks if str(row.get("id")) != active_id]
+
+        # With no focus running the previous `done` already closed the segment; logging
+        # here would book the wait between steps as work. The time goes in before any
+        # step is completed, so a failed log leaves the step open for a retry.
+        block = None
+        if session.active_task:
+            block = await log_raw_time_block(ctx, f"done: {target}", source="done")
+
         for row in done_rows:
             await asyncio.to_thread(set_crudo_project_task_status, str(row.get("id")), "completed")
             row["status"] = "completed"
@@ -2496,12 +2504,6 @@ def register_metiche(bot: commands.Bot):
             tasks[idx]["done"] = True
             checked_labels.append(tasks[idx].get("text", ""))
         session.daily_tasks = tasks
-
-        # With no focus running the previous `done` already closed the segment; logging
-        # here would book the wait between steps as work.
-        block = None
-        if session.active_task:
-            block = await log_raw_time_block(ctx, f"done: {target}", source="done")
         await save_active_day_state(ctx, session)
 
         if not (done_rows and session.crudo_project_id):
@@ -2895,9 +2897,11 @@ def register_metiche(bot: commands.Bot):
                 await ctx.send("Done with what?")
                 return True
 
+            session.awaiting_checkin_response = False
             tasks = normalize_daily_items(session.daily_tasks)
             explicit = re.sub(r"^(done|check)\s*", "", raw, flags=re.IGNORECASE).strip()
             done_indexes: Optional[List[int]] = None
+            other_step_ids: List[str] = []
             if explicit:
                 found = await asyncio.to_thread(resolve_done_targets, session, tasks, explicit)
                 if found.unmatched:
@@ -2907,18 +2911,14 @@ def register_metiche(bot: commands.Bot):
                     await complete_other_items(ctx, session, explicit, tasks, found)
                     return True
                 if found.targets_active:
-                    # Steps named next to the running one finish here; the running one
-                    # finishes below with its time.
+                    # Steps named next to the running one finish with it, after its time is logged.
                     active_id = str(session.crudo_task_id or "")
-                    for row in found.crudo_tasks:
-                        if str(row.get("id")) != active_id:
-                            await asyncio.to_thread(
-                                set_crudo_project_task_status, str(row.get("id")), "completed"
-                            )
+                    other_step_ids = [
+                        str(row.get("id")) for row in found.crudo_tasks if str(row.get("id")) != active_id
+                    ]
                     done_indexes = found.daily_indexes
 
             finished_focus = session.active_task
-            session.awaiting_checkin_response = False
 
             close_focus_timer(session)
         
@@ -2940,6 +2940,9 @@ def register_metiche(bot: commands.Bot):
                         f"[CRUDO TASK COMPLETE ERROR] {type(exc).__name__}: {exc}",
                         flush=True,
                     )
+
+            for step_id in other_step_ids:
+                await asyncio.to_thread(set_crudo_project_task_status, step_id, "completed")
 
             indexes = done_indexes if done_indexes is not None else resolve_task_indexes(tasks, target)
         
