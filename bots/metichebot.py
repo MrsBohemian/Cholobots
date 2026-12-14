@@ -2412,16 +2412,36 @@ def register_metiche(bot: commands.Bot):
     async def end_time_session(ctx: commands.Context, activity: str, source: str) -> None:
         """Log the channel session's open stretch, then drop the session (!mstopday, or a new plan replacing it)."""
         session = active_time_sessions.get(ctx.channel.id)
-        if session and session.setup_complete and session.active_task:
+        between_steps = bool(
+            session
+            and not session.active_task
+            and session.current_state == "active"
+            and session.crudo_project_id
+        )
+        if session and session.setup_complete and (session.active_task or between_steps):
             # Log the stretch since the last marker before the session goes away;
             # log_raw_time_block finds the session by channel and pushes the final payload.
-            # No active_task means pause or done already closed the work segment and
-            # nothing is being worked on; log_raw_time_block keeps a drift stretch off the task.
+            # No active_task means pause or done closed the work segment; on a job day the
+            # wait after done is still job time with no step. log_raw_time_block keeps a
+            # drift stretch off the task.
             close_focus_timer(session)
-            await log_raw_time_block(ctx, activity, source=source)
+            await log_raw_time_block(ctx, activity, source=source, task_scoped=not between_steps)
         # Only drop the session this call closed: a newer one may have replaced it while logging awaited.
         if active_time_sessions.get(ctx.channel.id) is session:
             active_time_sessions.pop(ctx.channel.id, None)
+
+    async def close_between_steps(
+        ctx: commands.Context, session: TimeSession, activity: str, source: str
+    ) -> None:
+        """Close the stretch since `done` before a new focus binds: job time with no step, or an unassigned block.
+
+        Under a whole minute is left open (it would log 0m and add a noisy reply); the remainder is
+        floored away like any other segment.
+        """
+        elapsed = int((local_now() - parse_iso(session.last_timestamp)).total_seconds() // 60)
+        if elapsed < 1:
+            return
+        await log_raw_time_block(ctx, activity, source=source, task_scoped=False)
 
     async def log_raw_time_block(
         ctx: commands.Context,
@@ -2490,7 +2510,12 @@ def register_metiche(bot: commands.Bot):
             if block.get("paused"):
                 first_line = f"☕ Break: {minutes_to_label(duration)}, no cuenta como trabajo"
             else:
-                first_line = f"⏱️ Logged {minutes_to_label(duration)} on {session.active_task or 'unassigned focus'}"
+                focus_label = session.active_task or (
+                    f"{session.crudo_project_name or 'the job'} (no step)"
+                    if session.crudo_project_id
+                    else "unassigned focus"
+                )
+                first_line = f"⏱️ Logged {minutes_to_label(duration)} on {focus_label}"
             msg = (
                 f"{first_line}\n"
                 f"Update: {activity_text}\n"
@@ -3220,6 +3245,9 @@ def register_metiche(bot: commands.Bot):
             and session.crudo_project_id
         ):
             if lower in {"back", "exit project", "leave project"}:
+                await close_between_steps(
+                    ctx, session, f"between steps: left {session.crudo_project_name}", source="leave_project"
+                )
                 project_name = session.crudo_project_name
                 session.crudo_project_id = None
                 session.crudo_project_name = None
@@ -3250,6 +3278,7 @@ def register_metiche(bot: commands.Bot):
             crudo_task = resolve_crudo_task_choice(session.crudo_project_id, raw)
             if crudo_task:
                 target = crudo_task.get("task_name") or raw
+                await close_between_steps(ctx, session, f"between steps: → {target}", source="next_step")
                 session.crudo_task_id = crudo_task.get("id")
                 session.crudo_task_name = crudo_task.get("task_name")
                 start_focus_timer(session, target)
@@ -3296,6 +3325,7 @@ def register_metiche(bot: commands.Bot):
                 new_focus = raw
             
             if new_focus:
+                await close_between_steps(ctx, session, f"between items: → {new_focus}", source="next_item")
                 start_focus_timer(session, new_focus)
             
                 sync_ping_focus(
