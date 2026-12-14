@@ -10,7 +10,9 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from tools.manualparse import compare as comparison
 from tools.manualparse import readers, render
+from tools.manualparse.draft import load_draft
 from tools.manualparse.document import PageOutOfRange, PdfDocument
 
 EXIT_USAGE = 2
@@ -44,6 +46,10 @@ def _parser() -> argparse.ArgumentParser:
         if name == "dump":
             command.add_argument("--out", default=".", help="directory for pNNN.json")
 
+    compare_cmd = sub.add_parser("compare", help="score a draft against a golden draft (a report, always exit 0)")
+    compare_cmd.add_argument("draft")
+    compare_cmd.add_argument("golden")
+
     render_cmd = sub.add_parser("render", help="a page (or crop) as a PNG file")
     render_cmd.add_argument("pdf")
     render_cmd.add_argument("--page", type=int, required=True, help="1-based PDF page")
@@ -67,9 +73,17 @@ def _render(args: argparse.Namespace) -> None:
     _emit({"page": args.page, "path": str(target), "width_px": width_px, "height_px": height_px})
 
 
+def _compare(args: argparse.Namespace) -> None:
+    result = comparison.compare(load_draft(Path(args.draft)), load_draft(Path(args.golden)))
+    _emit({"matches": result.matches, **dataclasses.asdict(result)})
+
+
 def _run(args: argparse.Namespace) -> None:
     if args.command == "render":
         _render(args)
+        return
+    if args.command == "compare":
+        _compare(args)
         return
     with PdfDocument(args.pdf) as doc:
         if args.command == "pages":

@@ -1,0 +1,679 @@
+{
+  "manual_title": "Arrow 10x8 Steel Shed, Model LCHP108",
+  "steps": [
+    {
+      "label": "Step 1",
+      "number": 1,
+      "title": "Floor Frame",
+      "task": "Assemble the floor frame: rear, front and two side frame pieces bolted into a rectangle, then square and level it.",
+      "source_pages": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "parts": [
+        {
+          "code": "11935",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11956",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11936",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "8934",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11937",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [
+        "PRO TIP 1: do not fasten the floor frame to the base until the building is complete.",
+        "IMPORTANT: the floor frame must be both square and level; measure corner to corner and make the diagonals equal."
+      ],
+      "crew": null
+    },
+    {
+      "label": "Step 2",
+      "number": 2,
+      "title": "Pre-Assembly: Wall Angles and Door Track",
+      "task": "Pre-assemble the rear and side wall angles and the door track.",
+      "source_pages": [
+        12,
+        13
+      ],
+      "parts": [
+        {
+          "code": "11938",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11957",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11934",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11955",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11933",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [
+        "PRO TIP 2: install the slides in the door track before the track is installed."
+      ],
+      "crew": null
+    },
+    {
+      "label": "Step 3",
+      "number": 3,
+      "title": "Corner Panels",
+      "task": "Attach the four corner panels to the floor frame.",
+      "source_pages": [
+        14,
+        15,
+        16
+      ],
+      "parts": [
+        {
+          "code": "12070",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "12068",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "12069",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [
+        "PRO TIP 3: support each corner panel until a wall panel is attached."
+      ],
+      "crew": null
+    },
+    {
+      "label": "Step 4",
+      "number": 4,
+      "title": "Wall Angle",
+      "task": "Install the rear, side and door-track wall angles.",
+      "source_pages": [
+        17
+      ],
+      "parts": [
+        {
+          "code": "11934",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11938",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11933",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [],
+      "crew": null
+    },
+    {
+      "label": "Step 5",
+      "number": 5,
+      "title": "Wall Panels",
+      "task": "Install the wall panels between the corner panels.",
+      "source_pages": [
+        18,
+        19,
+        20,
+        21
+      ],
+      "parts": [
+        {
+          "code": "12069",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "12070",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [],
+      "crew": null
+    },
+    {
+      "label": "Step 6",
+      "number": 6,
+      "title": "Door Jamb",
+      "task": "Install the door jamb.",
+      "source_pages": [
+        22
+      ],
+      "parts": [
+        {
+          "code": "12071",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [],
+      "crew": null
+    },
+    {
+      "label": "Step 7",
+      "number": 7,
+      "title": "Gable Assembly",
+      "task": "Assemble the front and rear gables.",
+      "source_pages": [
+        23,
+        24,
+        25
+      ],
+      "parts": [
+        {
+          "code": "6635",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "8576",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "8577",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "12075",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "9009",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [],
+      "crew": null
+    },
+    {
+      "label": "Step 8",
+      "number": 8,
+      "title": "Roof Beams",
+      "task": "Install the roof beams.",
+      "source_pages": [
+        26,
+        27,
+        28
+      ],
+      "parts": [
+        {
+          "code": "11943",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "9204",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [
+        "PRO TIP 4: tape both gable joints before installing the roof beams."
+      ],
+      "crew": null
+    },
+    {
+      "label": "Step 9",
+      "number": 9,
+      "title": "Roof Panels",
+      "task": "Install the roof panels.",
+      "source_pages": [
+        29,
+        30,
+        31,
+        32,
+        33
+      ],
+      "parts": [
+        {
+          "code": "12072",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "12073",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "11944",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "12074",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "80397",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [
+        "PRO TIP 5: cover the joint at the peak with weather stripping tape; do not cut the tape yet."
+      ],
+      "crew": null
+    },
+    {
+      "label": "Step 10",
+      "number": 10,
+      "title": "Roof Trim",
+      "task": "Install the roof trim, with the left and right trim pieces at the ends.",
+      "source_pages": [
+        34,
+        35
+      ],
+      "parts": [
+        {
+          "code": "11946",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [],
+      "crew": null
+    },
+    {
+      "label": "Step 11",
+      "number": 11,
+      "title": "Door Assembly",
+      "task": "Assemble the left and right doors, hang them on the door slides and adjust them.",
+      "source_pages": [
+        36,
+        37,
+        38
+      ],
+      "parts": [
+        {
+          "code": "80399",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "12076",
+          "name": null,
+          "quantity": null
+        },
+        {
+          "code": "10499",
+          "name": null,
+          "quantity": null
+        }
+      ],
+      "hardware": [],
+      "figures": [],
+      "cautions": [
+        "PRO TIP 6: to remove or install door slides, take the doors off the slides and bend down a corner of the track.",
+        "PRO TIP 7: if the doors do not align, raise or lower one side by using a different set of holes in the door slide."
+      ],
+      "crew": null
+    },
+    {
+      "label": "Step 12",
+      "number": 12,
+      "title": "Anchoring",
+      "task": "Anchor the building; the building must be anchored and an anchor kit is sold separately.",
+      "source_pages": [
+        39
+      ],
+      "parts": [],
+      "hardware": [],
+      "figures": [],
+      "cautions": [
+        "IMPORTANT: the building must be anchored; anchoring is the consumer's responsibility."
+      ],
+      "crew": null
+    }
+  ],
+  "parts_table": {
+    "source_pages": [
+      6,
+      7
+    ],
+    "entries": [
+      {
+        "code": "11956",
+        "name": "",
+        "quantity": 1,
+        "kind": "part"
+      },
+      {
+        "code": "12068",
+        "name": "",
+        "quantity": 4,
+        "kind": "part"
+      },
+      {
+        "code": "11936",
+        "name": "",
+        "quantity": 4,
+        "kind": "part"
+      },
+      {
+        "code": "12069",
+        "name": "",
+        "quantity": 14,
+        "kind": "part"
+      },
+      {
+        "code": "11935",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "12070",
+        "name": "",
+        "quantity": 6,
+        "kind": "part"
+      },
+      {
+        "code": "8934",
+        "name": "",
+        "quantity": 1,
+        "kind": "part"
+      },
+      {
+        "code": "11934",
+        "name": "",
+        "quantity": 4,
+        "kind": "part"
+      },
+      {
+        "code": "11937",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "11938",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "11957",
+        "name": "",
+        "quantity": 1,
+        "kind": "part"
+      },
+      {
+        "code": "12072",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "12071",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "12073",
+        "name": "",
+        "quantity": 8,
+        "kind": "part"
+      },
+      {
+        "code": "11955",
+        "name": "",
+        "quantity": 1,
+        "kind": "part"
+      },
+      {
+        "code": "11946",
+        "name": "",
+        "quantity": 4,
+        "kind": "part"
+      },
+      {
+        "code": "11933",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "11944",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "6635",
+        "name": "",
+        "quantity": 4,
+        "kind": "part"
+      },
+      {
+        "code": "80399",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "8576",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "12076",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "8577",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "10499",
+        "name": "",
+        "quantity": 4,
+        "kind": "part"
+      },
+      {
+        "code": "12075",
+        "name": "",
+        "quantity": 4,
+        "kind": "part"
+      },
+      {
+        "code": "9009",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "11943",
+        "name": "",
+        "quantity": 8,
+        "kind": "part"
+      },
+      {
+        "code": "9204",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "12074",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "80397",
+        "name": "",
+        "quantity": 2,
+        "kind": "part"
+      },
+      {
+        "code": "65103",
+        "name": "",
+        "quantity": 152,
+        "kind": "hardware"
+      },
+      {
+        "code": "66045",
+        "name": "",
+        "quantity": 2,
+        "kind": "hardware"
+      },
+      {
+        "code": "66183L",
+        "name": "",
+        "quantity": 2,
+        "kind": "hardware"
+      },
+      {
+        "code": "65923",
+        "name": "",
+        "quantity": 152,
+        "kind": "hardware"
+      },
+      {
+        "code": "67468",
+        "name": "",
+        "quantity": 2,
+        "kind": "hardware"
+      },
+      {
+        "code": "66183R",
+        "name": "",
+        "quantity": 2,
+        "kind": "hardware"
+      },
+      {
+        "code": "65004",
+        "name": "",
+        "quantity": 336,
+        "kind": "hardware"
+      },
+      {
+        "code": "66769",
+        "name": "",
+        "quantity": 6,
+        "kind": "hardware"
+      },
+      {
+        "code": "6228",
+        "name": "",
+        "quantity": 2,
+        "kind": "hardware"
+      },
+      {
+        "code": "65900",
+        "name": "",
+        "quantity": 12,
+        "kind": "hardware"
+      },
+      {
+        "code": "66646",
+        "name": "",
+        "quantity": 9,
+        "kind": "hardware"
+      },
+      {
+        "code": "67545",
+        "name": "",
+        "quantity": 1,
+        "kind": "hardware"
+      },
+      {
+        "code": "66382",
+        "name": "",
+        "quantity": 6,
+        "kind": "hardware"
+      },
+      {
+        "code": "30028",
+        "name": "",
+        "quantity": 1,
+        "kind": "hardware"
+      },
+      {
+        "code": "66775",
+        "name": "",
+        "quantity": 2,
+        "kind": "hardware"
+      }
+    ]
+  },
+  "open_questions": [
+    "The printed lists show 30 part entries (10 on PDF page 6, 20 on page 7) and 15 hardware entries (page 6), not the 20 parts and 13 hardware items the story expects; this golden follows the PDF.",
+    "The parts and hardware lists print codes and quantities only, no names, so every table name is empty.",
+    "Per-step part quantities are not recorded: the step pages print quantities as unpaired X-numbers beside drawings.",
+    "The manual has 12 steps on PDF pages 8 to 39; pages 1 to 5 are front matter and page 40 is warranty registration, so no step cites them."
+  ]
+}
