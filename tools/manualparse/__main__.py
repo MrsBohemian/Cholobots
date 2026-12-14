@@ -12,7 +12,9 @@ from pathlib import Path
 
 from tools.manualparse import check as checking
 from tools.manualparse import compare as comparison
+from tools.manualparse import export as exporting
 from tools.manualparse import readers, render
+from tools.manualparse import write as writing
 from tools.manualparse.draft import load_draft
 from tools.manualparse.document import PageOutOfRange, PdfDocument
 
@@ -56,6 +58,15 @@ def _parser() -> argparse.ArgumentParser:
     check_cmd.add_argument("pdf")
     check_cmd.add_argument("draft", help="a .json, .yaml or .yml draft")
 
+    write_cmd = sub.add_parser("write", help="write punchlist.md and review.md from a draft")
+    write_cmd.add_argument("draft", help="a .json, .yaml or .yml draft")
+    write_cmd.add_argument("--out", required=True, help="directory for punchlist.md and review.md")
+    write_cmd.add_argument("--template", help="file of opening steps, one per line (# comments allowed)")
+    write_cmd.add_argument("--pdf", help="run check against this PDF and include the report in review.md")
+
+    export_cmd = sub.add_parser("export", help="print the task lines to paste into !crudoproject")
+    export_cmd.add_argument("punchlist", help="the punchlist.md Heaven reviewed")
+
     render_cmd = sub.add_parser("render", help="a page (or crop) as a PNG file")
     render_cmd.add_argument("pdf")
     render_cmd.add_argument("--page", type=int, required=True, help="1-based PDF page")
@@ -92,7 +103,32 @@ def _check(args: argparse.Namespace) -> int:
     return 0 if report.passed else EXIT_CHECK_FAILED
 
 
+def _write(args: argparse.Namespace) -> None:
+    draft = load_draft(Path(args.draft))
+    report = None
+    if args.pdf:
+        with PdfDocument(args.pdf) as doc:
+            report = checking.check(doc, draft.ordered())
+    template = Path(args.template) if args.template else writing.DEFAULT_TEMPLATE
+    out = Path(args.out)
+    writing.write(draft, out, template=template, report=report)
+    _emit({"punchlist": str(out / "punchlist.md"), "review": str(out / "review.md")})
+
+
+def _export(args: argparse.Namespace) -> None:
+    chunks = exporting.paste_chunks(exporting.task_lines(Path(args.punchlist).read_text(encoding="utf-8")))
+    for number, chunk in enumerate(chunks):
+        print(f"--- {exporting.FIRST_HEADING if number == 0 else exporting.NEXT_HEADING} ---")
+        print(chunk)
+
+
 def _run(args: argparse.Namespace) -> int:
+    if args.command == "write":
+        _write(args)
+        return 0
+    if args.command == "export":
+        _export(args)
+        return 0
     if args.command == "render":
         _render(args)
         return 0
