@@ -2418,14 +2418,16 @@ def register_metiche(bot: commands.Bot):
             and session.current_state == "active"
             and session.crudo_project_id
         )
-        if session and session.setup_complete and (session.active_task or between_steps):
+        if session and session.setup_complete and session.active_task:
             # Log the stretch since the last marker before the session goes away;
             # log_raw_time_block finds the session by channel and pushes the final payload.
-            # No active_task means pause or done closed the work segment; on a job day the
-            # wait after done is still job time with no step. log_raw_time_block keeps a
-            # drift stretch off the task.
+            # log_raw_time_block keeps a drift stretch off the task.
             close_focus_timer(session)
-            await log_raw_time_block(ctx, activity, source=source, task_scoped=not between_steps)
+            await log_raw_time_block(ctx, activity, source=source)
+        elif session and session.setup_complete and between_steps:
+            # No active_task means pause or done closed the work segment; on a job day the
+            # wait after done is still job time with no step.
+            await close_between_steps(ctx, session, activity, source=source)
         # Only drop the session this call closed: a newer one may have replaced it while logging awaited.
         if active_time_sessions.get(ctx.channel.id) is session:
             active_time_sessions.pop(ctx.channel.id, None)
@@ -2435,11 +2437,14 @@ def register_metiche(bot: commands.Bot):
     ) -> None:
         """Close the stretch since `done` before a new focus binds: job time with no step, or an unassigned block.
 
-        Under a whole minute is left open (it would log 0m and add a noisy reply); the remainder is
-        floored away like any other segment.
+        Under a whole minute logs nothing (it would log 0m and add a noisy reply), but the marker still
+        moves, so those seconds are floored away like any other segment's remainder instead of landing
+        on the next focus.
         """
-        elapsed = int((local_now() - parse_iso(session.last_timestamp)).total_seconds() // 60)
+        now = local_now()
+        elapsed = int((now - parse_iso(session.last_timestamp)).total_seconds() // 60)
         if elapsed < 1:
+            session.last_timestamp = now.isoformat()
             return
         await log_raw_time_block(ctx, activity, source=source, task_scoped=False)
 

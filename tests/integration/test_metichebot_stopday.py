@@ -761,6 +761,40 @@ async def test_immediate_next_step_pick_logs_nothing_extra(
     assert session.crudo_task_id == step["id"]
 
 
+async def test_sub_minute_wait_is_not_charged_to_the_next_step(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(
+        name="Test Faucet 51", status="active", tasks_completed=1, tasks_pending=1
+    )
+    step = _task_rows(db, project)[1]
+    _between_steps_session(bot_modules, project, step)
+
+    chicago_clock(datetime(2031, 1, 15, 10, 0, 30, tzinfo=CHICAGO))
+    await _say(metiche_bot, monkeypatch, "2")
+    chicago_clock(datetime(2031, 1, 15, 10, 5, 20, tzinfo=CHICAGO))
+    await _say(metiche_bot, monkeypatch, "done")
+
+    entries = _labor_entries(db, project)
+    assert [(entry["task_id"], entry["actual_minutes"]) for entry in entries] == [(step["id"], 4)]
+
+
+async def test_mstopday_right_after_done_logs_no_zero_minute_block(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    session = _between_steps_session(bot_modules, project, task)
+    chicago_clock(datetime(2031, 1, 15, 10, 0, 30, tzinfo=CHICAGO))
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+
+    await metiche_bot.get_command("mstopday").callback(ctx)
+
+    assert session.blocks == []
+    assert "Logged 0m" not in ctx.sent_text
+    assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
+
+
 async def test_back_between_steps_logs_wait_as_job_time(
     metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
 ):
