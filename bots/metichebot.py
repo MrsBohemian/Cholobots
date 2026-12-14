@@ -84,7 +84,7 @@ import traceback
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast
 from urllib import error, request
 from zoneinfo import ZoneInfo
 
@@ -712,31 +712,23 @@ def set_crudo_project_task_status(task_id: str, status: str):
     )
 
 
-def resolve_crudo_task_choice(project_id: str, target: str) -> Optional[Row]:
-    """Resolve against stable full punch-list numbering; completed items cannot restart."""
-    if not project_id:
-        return None
+def crudo_task_is_completed(task: Row) -> bool:
+    return str(task.get("status") or "").lower() == "completed"
 
-    tasks = fetch_crudo_project_tasks(project_id, include_completed=True)
-    if not tasks:
-        return None
 
+def match_crudo_task(tasks: List[Row], target: str) -> Optional[Row]:
+    """Pick one pending task from a fetched punch list by full-list number or by name."""
     raw = (target or "").strip()
     indexes = parse_task_indexes(raw, len(tasks))
     if len(indexes) == 1:
         chosen = tasks[indexes[0]]
-        if str(chosen.get("status") or "").lower() == "completed":
-            return None
-        return chosen
+        return None if crudo_task_is_completed(chosen) else chosen
 
     incoming = normalize_task(raw)
     if not incoming:
         return None
 
-    pending = [
-        t for t in tasks
-        if str(t.get("status") or "").lower() != "completed"
-    ]
+    pending = [t for t in tasks if not crudo_task_is_completed(t)]
     exact = [t for t in pending if normalize_task(t.get("task_name", "")) == incoming]
     if len(exact) == 1:
         return exact[0]
@@ -748,25 +740,91 @@ def resolve_crudo_task_choice(project_id: str, target: str) -> Optional[Row]:
     ]
     return partial[0] if len(partial) == 1 else None
 
-def format_crudo_project_tasks(project_id: str, include_completed: bool = True) -> str:
-    tasks = fetch_crudo_project_tasks(project_id, include_completed=include_completed)
+
+def resolve_crudo_task_choice(project_id: str, target: str) -> Optional[Row]:
+    """Resolve against stable full punch-list numbering; completed items cannot restart."""
+    if not project_id:
+        return None
+    return match_crudo_task(fetch_crudo_project_tasks(project_id, include_completed=True), target)
+
+
+class DoneTargets(NamedTuple):
+    """What a `done <target>` names: punch-list steps, today's items, and whether the focus is among them."""
+
+    crudo_tasks: List[Row]
+    daily_indexes: List[int]
+    targets_active: bool
+    unmatched_number: bool
+    punch: List[Row]
+
+
+def resolve_done_targets(session: "TimeSession", tasks: List[Dict[str, Any]], target: str) -> DoneTargets:
+    """Resolve an explicit `done` target.
+
+    In a job-linked session numbers are punch-list numbers (as in `switch <n>`), because
+    the job view hides today's list. `tasks` is normalize_daily_items(session.daily_tasks).
+    """
+    target = (target or "").strip()
+    active = normalize_task(session.active_task or "")
+    is_number = bool(re.fullmatch(r"\d+(?:\s*[, ]\s*\d+)*", target))
+    punch: List[Row] = []
+
+    if session.crudo_project_id:
+        punch = fetch_crudo_project_tasks(session.crudo_project_id, include_completed=True)
+        rows: List[Row] = []
+        if is_number:
+            rows = [
+                punch[idx] for idx in parse_task_indexes(target, len(punch))
+                if not crudo_task_is_completed(punch[idx])
+            ]
+            if not rows:
+                return DoneTargets([], [], False, True, punch)
+        else:
+            row = match_crudo_task(punch, target)
+            if row:
+                rows = [row]
+        if rows:
+            names = {normalize_task(row.get("task_name", "")) for row in rows}
+            daily_indexes = [
+                idx for idx, task in enumerate(tasks)
+                if not task.get("done") and normalize_task(task.get("text", "")) in names
+            ]
+            targets_active = any(
+                (session.crudo_task_id and str(row.get("id")) == str(session.crudo_task_id))
+                or (active and normalize_task(row.get("task_name", "")) == active)
+                for row in rows
+            )
+            return DoneTargets(rows, daily_indexes, bool(targets_active), False, punch)
+
+    indexes = resolve_task_indexes(tasks, target)
+    targets_active = bool(active) and (
+        normalize_task(target) == active
+        or any(normalize_task(tasks[idx].get("text", "")) == active for idx in indexes)
+    )
+    return DoneTargets([], indexes, targets_active, is_number and not indexes, punch)
+
+
+def format_crudo_task_lines(tasks: List[Row]) -> str:
     if not tasks:
         return "(no punch-list items)"
     lines = []
     for idx, task in enumerate(tasks, start=1):
-        done = str(task.get("status") or "").lower() == "completed"
-        icon = "✅" if done else "⬜"
+        icon = "✅" if crudo_task_is_completed(task) else "⬜"
         lines.append(f"{icon} {idx}. {task.get('task_name') or '(unnamed task)'}")
     return "\n".join(lines)
 
 
+def format_crudo_project_tasks(project_id: str, include_completed: bool = True) -> str:
+    return format_crudo_task_lines(fetch_crudo_project_tasks(project_id, include_completed=include_completed))
+
+
 def format_pending_crudo_tasks(project_id: str) -> str:
-    tasks = fetch_crudo_project_tasks(project_id, include_completed=False)
-    if not tasks:
-        return ""
+    """List the pending steps under their full punch-list numbers, the ones a reply resolves against."""
+    tasks = fetch_crudo_project_tasks(project_id, include_completed=True)
     return "\n".join(
         f"{idx}. {task.get('task_name') or '(unnamed task)'}"
         for idx, task in enumerate(tasks, start=1)
+        if not crudo_task_is_completed(task)
     )
 
 
@@ -2411,6 +2469,85 @@ def register_metiche(bot: commands.Bot):
             raise
         return block
 
+    async def complete_other_items(
+        ctx: commands.Context,
+        session: TimeSession,
+        target: str,
+        tasks: List[Dict[str, Any]],
+        found: DoneTargets,
+    ) -> None:
+        """Finish items other than the running focus; the focus, its timer and its Crudo step stay as they are."""
+        active_id = str(session.crudo_task_id or "")
+        done_rows = [row for row in found.crudo_tasks if str(row.get("id")) != active_id]
+        for row in done_rows:
+            set_crudo_project_task_status(str(row.get("id")), "completed")
+            row["status"] = "completed"
+        checked_labels = []
+        for idx in found.daily_indexes:
+            tasks[idx]["done"] = True
+            checked_labels.append(tasks[idx].get("text", ""))
+        session.daily_tasks = tasks
+
+        # With no focus running the previous `done` already closed the segment; logging
+        # here would book the wait between steps as work.
+        block = None
+        if session.active_task:
+            block = await log_raw_time_block(ctx, f"done: {target}", source="done")
+        await save_active_day_state(ctx, session)
+
+        if not (done_rows and session.crudo_project_id):
+            duration = block.get("duration_label") if block else "0m"
+            checked = (
+                "\n✅ Checked off:\n" + "\n".join([f"- {label}" for label in checked_labels])
+                if checked_labels
+                else "\n⚠️ I logged it, but I didn’t find a matching task to check off."
+                if block
+                else "\n⚠️ I didn’t find a matching task to check off."
+            )
+            await ctx.send(f"✅ Done: {target}\nTime since last marker: {duration}{checked}")
+            return
+
+        punch = found.punch
+        step_numbers = {str(row.get("id")): idx for idx, row in enumerate(punch, start=1)}
+        lines = [
+            f"✅ Checked off step {step_numbers.get(str(row.get('id')), '?')}: "
+            f"{row.get('task_name') or '(unnamed task)'} (no time tracked on it)"
+            for row in done_rows
+        ]
+        if session.active_task:
+            lines.append(f"🟢 Still on: {session.active_task}")
+        completed_count = len([t for t in punch if crudo_task_is_completed(t)])
+        total_count = len(punch)
+        percent = round((completed_count / total_count) * 100) if total_count else 0
+        lines.extend([
+            "",
+            f"🔥 **{session.crudo_project_name}**",
+            f"Progress: {completed_count}/{total_count} — {percent}%",
+            "",
+            format_crudo_task_lines(punch),
+        ])
+        if not session.active_task:
+            if completed_count < total_count:
+                lines.extend([
+                    "",
+                    "What's next? Reply with a remaining task number, `add <new item>`, or `back`.",
+                ])
+            else:
+                lines.extend(["", f"🏁 {session.crudo_project_name} has no punch-list items left."])
+        await ctx.send("\n".join(lines))
+
+    async def reply_no_open_item(
+        ctx: commands.Context, session: TimeSession, target: str, found: DoneTargets
+    ) -> None:
+        if session.crudo_project_id:
+            await ctx.send(
+                f"🤔 No open step {target} in 🔥 **{session.crudo_project_name}**. Nothing changed.\n\n"
+                f"{format_crudo_task_lines(found.punch)}"
+            )
+            return
+        await ctx.send(f"🤔 No open item {target} on today's list. Nothing changed.")
+        await show_active_day(ctx, session)
+
     async def show_active_day(ctx: commands.Context, session: TimeSession):
         tasks = normalize_daily_items(session.daily_tasks)
     
@@ -2748,7 +2885,27 @@ def register_metiche(bot: commands.Bot):
             if not target:
                 await ctx.send("Done with what?")
                 return True
-        
+
+            tasks = normalize_daily_items(session.daily_tasks)
+            explicit = re.sub(r"^(done|check)\s*", "", raw, flags=re.IGNORECASE).strip()
+            done_indexes: Optional[List[int]] = None
+            if explicit:
+                found = resolve_done_targets(session, tasks, explicit)
+                if found.unmatched_number:
+                    await reply_no_open_item(ctx, session, explicit, found)
+                    return True
+                if (found.crudo_tasks or found.daily_indexes) and not found.targets_active:
+                    await complete_other_items(ctx, session, explicit, tasks, found)
+                    return True
+                if found.targets_active:
+                    # Steps named next to the running one finish here; the running one
+                    # finishes below with its time.
+                    active_id = str(session.crudo_task_id or "")
+                    for row in found.crudo_tasks:
+                        if str(row.get("id")) != active_id:
+                            set_crudo_project_task_status(str(row.get("id")), "completed")
+                    done_indexes = found.daily_indexes
+
             finished_focus = session.active_task
             session.awaiting_checkin_response = False
 
@@ -2773,8 +2930,7 @@ def register_metiche(bot: commands.Bot):
                         flush=True,
                     )
 
-            tasks = normalize_daily_items(session.daily_tasks)
-            indexes = resolve_task_indexes(tasks, target)
+            indexes = done_indexes if done_indexes is not None else resolve_task_indexes(tasks, target)
         
             checked_labels = []
         
@@ -3162,6 +3318,7 @@ def register_metiche(bot: commands.Bot):
             "`show` — current status and pending tasks\n"
             "`done` — complete current focus\n"
             "`done 3` — complete task #3\n"
+            "`done 3` inside a job — finish step 3 of the job's list; the current step keeps running\n"
             "`done clean kitchen` — complete matching task\n\n"
     
             "`add call inspector` — add task to today\n"
@@ -4062,31 +4219,22 @@ def register_metiche(bot: commands.Bot):
             await ctx.send("No active `!mtoday` session is running. Start one with `!mtoday`, or use `!mshow` to see today's list.")
             return
         target = target.strip()
+        if not target:
+            await handle_active_day_command(ctx, "done")
+            return
         tasks = normalize_daily_items(session.daily_tasks)
-        indexes = resolve_task_indexes(tasks, target) if target else []
-        active = normalize_task(session.active_task or "")
-        targets_active = (
-            not target
-            or normalize_task(target) == active
-            or any(normalize_task(tasks[idx].get("text", "")) == active for idx in indexes)
-        )
-        if targets_active:
+        found = resolve_done_targets(session, tasks, target)
+        if found.targets_active:
             # The finished item is the current focus: same bookkeeping as the in-session `done`.
-            await handle_active_day_command(ctx, f"done {target}".strip())
+            await handle_active_day_command(ctx, f"done {target}")
+            return
+        if found.unmatched_number:
+            await reply_no_open_item(ctx, session, target, found)
             return
 
-        # A different list item: check it off and log the time, but leave the active focus,
+        # A different item: check it off and log the time, but leave the active focus,
         # its timer and its bound Crudo task alone.
-        block = await log_raw_time_block(ctx, f"done: {target}", source="done")
-        checked_labels = []
-        for idx in indexes:
-            tasks[idx]["done"] = True
-            checked_labels.append(tasks[idx].get("text", ""))
-        session.daily_tasks = tasks
-        await save_active_day_state(ctx, session)
-        duration = block.get("duration_label") if block else "0m"
-        checked = "\n✅ Checked off:\n" + "\n".join([f"- {label}" for label in checked_labels]) if checked_labels else "\n⚠️ I logged it, but I didn’t find a matching task to check off."
-        await ctx.send(f"✅ Done: {target}\nTime since last marker: {duration}{checked}")
+        await complete_other_items(ctx, session, target, tasks, found)
 
     @bot.command(name="mgoals")
     async def mgoals(ctx: commands.Context):

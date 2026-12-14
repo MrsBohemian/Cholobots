@@ -455,7 +455,8 @@ async def test_pending_step_prompt_numbers_match_the_reply(
     session.current_state = "active"
     chicago_clock(STOP)
 
-    channel = await _say(metiche_bot, monkeypatch, "add extra")
+    # A reply that names no step re-prompts with the remaining steps.
+    channel = await _say(metiche_bot, monkeypatch, "huh")
 
     reply = "\n".join(str(item) for item in channel.sent)
     assert "2. Pending task 2" in reply
