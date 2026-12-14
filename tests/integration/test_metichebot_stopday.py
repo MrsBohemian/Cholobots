@@ -1,11 +1,11 @@
-# ABOUTME: Regression tests for Metichebot's time-ending paths (!mstopday, drift, !mdone) against the local Supabase stack.
+# ABOUTME: Regression tests for Metichebot's time-ending paths (!mstopday, a new plan, drift, !mdone) against the local Supabase stack.
 # ABOUTME: Builds a TimeSession directly, then drives the command callbacks or the time listener.
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from .fakes import FakeChannel, FakeContext, FakeGuild, FakeMessage, FakeUser, get_listener
+from .fakes import TIMEOUT, FakeChannel, FakeContext, FakeGuild, FakeMessage, FakeUser, get_listener
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -280,3 +280,27 @@ async def test_mdone_other_item_keeps_active_crudo_focus(
     assert session.active_task == task["task_name"]
     assert session.crudo_task_id == task["id"]
     assert [item["done"] for item in session.daily_tasks] == [False, True]
+
+
+# Bug #372: starting a new plan replaces the channel's session; the open stretch must be logged first.
+@pytest.mark.parametrize(
+    ("command", "replies"),
+    [("mengine", [TIMEOUT]), ("mschedule", ["cancel"]), ("mtoday", ["cancel"])],
+)
+async def test_new_plan_logs_outgoing_sessions_final_block(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db, script_replies, command, replies
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    _linked_session(bot_modules, project, task)
+    chicago_clock(STOP)
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+    script_replies(metiche_bot, ctx, replies)
+
+    await metiche_bot.get_command(command).callback(ctx)
+
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] == task["id"]
+    assert entries[0]["actual_minutes"] == 20
+    assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
