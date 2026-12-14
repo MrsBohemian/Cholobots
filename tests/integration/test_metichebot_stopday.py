@@ -468,8 +468,9 @@ async def test_pending_step_prompt_numbers_match_the_reply(
     assert session.crudo_task_id == rows[1]["id"]
 
 
+@pytest.mark.parametrize("name", ["Done task 1", "done task"])
 async def test_done_completed_step_name_changes_nothing(
-    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch, name
 ):
     project = factories.crudo_project(
         name="Test Faucet 51", status="active", tasks_completed=1, tasks_pending=1
@@ -479,7 +480,7 @@ async def test_done_completed_step_name_changes_nothing(
     session.focus_started_at = START.isoformat()
     chicago_clock(STOP)
 
-    await _say(metiche_bot, monkeypatch, "done Done task 1")
+    await _say(metiche_bot, monkeypatch, f"done {name}")
 
     assert _task_statuses(db, project) == ["completed", "pending"]
     assert session.active_task == task["task_name"]

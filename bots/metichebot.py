@@ -724,17 +724,21 @@ def match_crudo_task(tasks: List[Row], target: str) -> Optional[Row]:
         chosen = tasks[indexes[0]]
         return None if crudo_task_is_completed(chosen) else chosen
 
-    incoming = normalize_task(raw)
+    return match_crudo_task_name([t for t in tasks if not crudo_task_is_completed(t)], raw)
+
+
+def match_crudo_task_name(tasks: List[Row], target: str) -> Optional[Row]:
+    """One task by exact name, else by a unique substring match either way."""
+    incoming = normalize_task(target or "")
     if not incoming:
         return None
 
-    pending = [t for t in tasks if not crudo_task_is_completed(t)]
-    exact = [t for t in pending if normalize_task(t.get("task_name", "")) == incoming]
+    exact = [t for t in tasks if normalize_task(t.get("task_name", "")) == incoming]
     if len(exact) == 1:
         return exact[0]
 
     partial = [
-        t for t in pending
+        t for t in tasks
         if incoming in normalize_task(t.get("task_name", ""))
         or normalize_task(t.get("task_name", "")) in incoming
     ]
@@ -783,10 +787,8 @@ def resolve_done_targets(session: "TimeSession", tasks: List[Dict[str, Any]], ta
             row = match_crudo_task(punch, target)
             if row:
                 rows = [row]
-            elif any(
-                crudo_task_is_completed(t) and normalize_task(t.get("task_name", "")) == normalize_task(target)
-                for t in punch
-            ):
+            elif match_crudo_task_name([t for t in punch if crudo_task_is_completed(t)], target):
+                # Names a finished step, matched the way open steps are.
                 return DoneTargets([], [], False, True, punch)
         if rows:
             names = {normalize_task(row.get("task_name", "")) for row in rows}
