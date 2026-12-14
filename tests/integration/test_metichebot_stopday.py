@@ -267,10 +267,24 @@ async def test_mdone_other_item_keeps_active_crudo_focus(
 
     await metiche_bot.get_command("mdone").callback(ctx, target="2")
 
-    stored = db.table("crudo_project_tasks").select("status").eq("id", task["id"]).execute().data[0]
-    assert stored["status"] != "completed"
+    statuses = _task_statuses(db, project)
+    assert statuses[0] != "completed"
+    # Bug #377: in a job-linked session a number is a punch-list step, as in `switch 2`.
+    assert statuses[1] == "completed"
     assert session.active_task == task["task_name"]
     assert session.crudo_task_id == task["id"]
+
+
+async def test_mdone_other_item_without_project_checks_todays_list(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
+):
+    session = _plain_session(bot_modules, ["a", "b"])
+    chicago_clock(STOP)
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+
+    await metiche_bot.get_command("mdone").callback(ctx, target="2")
+
+    assert session.active_task == "a"
     assert [item["done"] for item in session.daily_tasks] == [False, True]
 
 
@@ -296,3 +310,158 @@ async def test_new_plan_logs_outgoing_sessions_final_block(
     assert entries[0]["task_id"] == task["id"]
     assert entries[0]["actual_minutes"] == 20
     assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
+
+
+def _task_rows(db, project):
+    return (
+        db.table("crudo_project_tasks").select("*").eq("project_id", project["id"])
+        .order("task_order").execute().data
+    )
+
+
+def _task_statuses(db, project):
+    return [row["status"] for row in _task_rows(db, project)]
+
+
+def _plain_session(bot_modules, items):
+    session = bot_modules["metichebot"].TimeSession(
+        channel_id=CHANNEL_ID,
+        person="Heaven",
+        date_iso="2031-01-15",
+        date_label="Jan 15",
+        last_timestamp=START.isoformat(),
+        setup_complete=True,
+    )
+    session.daily_tasks = [{"text": item, "done": False} for item in items]
+    session.active_task = items[0]
+    session.focus_started_at = START.isoformat()
+    bot_modules["metichebot"].active_time_sessions[CHANNEL_ID] = session
+    return session
+
+
+# Bug #377: `done <n>` for another step finishes that step and leaves the running one alone.
+async def test_done_other_punch_step_keeps_active_crudo_focus(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.focus_started_at = START.isoformat()
+    chicago_clock(STOP)
+
+    channel = await _say(metiche_bot, monkeypatch, "done 2")
+
+    assert _task_statuses(db, project) == ["pending", "completed"]
+    assert session.active_task == task["task_name"]
+    assert session.crudo_task_id == task["id"]
+    assert session.focus_started_at == START.isoformat()
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] == task["id"]
+    assert entries[0]["actual_minutes"] == 20
+    reply = "\n".join(str(item) for item in channel.sent)
+    assert "step 2: Pending task 2" in reply
+    assert f"Still on: {task['task_name']}" in reply
+
+
+async def test_done_number_uses_punch_list_numbering_not_todays_list(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.focus_started_at = START.isoformat()
+    session.daily_tasks = [
+        {"text": "Test Faucet 51", "done": False},
+        {"text": "call the supplier", "done": False},
+    ]
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "done 2")
+
+    assert _task_statuses(db, project) == ["pending", "completed"]
+    assert [item["done"] for item in session.daily_tasks] == [False, False]
+    assert session.active_task == task["task_name"]
+
+
+async def test_done_active_step_number_finishes_it(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+    session.focus_started_at = START.isoformat()
+    session.daily_tasks = [
+        {"text": "Test Faucet 51", "done": False},
+        {"text": "call the supplier", "done": False},
+    ]
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "done 1")
+
+    assert _task_statuses(db, project) == ["completed", "pending"]
+    assert session.active_task is None
+    assert session.crudo_task_id is None
+    assert session.crudo_project_id == project["id"]
+    # Step 1 of the job is not item 1 of today's list.
+    assert [item["done"] for item in session.daily_tasks] == [False, False]
+
+
+@pytest.mark.parametrize("target", ["1", "9"])
+async def test_done_unknown_or_completed_step_changes_nothing(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch, target
+):
+    project = factories.crudo_project(
+        name="Test Faucet 51", status="active", tasks_completed=1, tasks_pending=1
+    )
+    task = _task_rows(db, project)[1]
+    session = _linked_session(bot_modules, project, task)
+    session.focus_started_at = START.isoformat()
+    chicago_clock(STOP)
+
+    channel = await _say(metiche_bot, monkeypatch, f"done {target}")
+
+    assert _task_statuses(db, project) == ["completed", "pending"]
+    assert session.active_task == task["task_name"]
+    assert session.crudo_task_id == task["id"]
+    assert _labor_entries(db, project) == []
+    assert f"step {target}" in "\n".join(str(item) for item in channel.sent)
+
+
+async def test_done_other_today_item_keeps_focus_without_project(
+    metiche_bot, bot_modules, chicago_clock, monkeypatch
+):
+    session = _plain_session(bot_modules, ["a", "b"])
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "done 2")
+
+    assert [item["done"] for item in session.daily_tasks] == [False, True]
+    assert session.active_task == "a"
+    assert session.focus_started_at == START.isoformat()
+
+
+async def test_pending_step_prompt_numbers_match_the_reply(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(
+        name="Test Faucet 51", status="active", tasks_completed=1, tasks_pending=2
+    )
+    rows = _task_rows(db, project)
+    session = _linked_session(bot_modules, project, rows[1])
+    session.active_task = None
+    session.crudo_task_id = None
+    session.crudo_task_name = None
+    session.current_state = "active"
+    chicago_clock(STOP)
+
+    channel = await _say(metiche_bot, monkeypatch, "add extra")
+
+    reply = "\n".join(str(item) for item in channel.sent)
+    assert "2. Pending task 2" in reply
+    assert "3. Pending task 3" in reply
+    assert "1. Pending task 2" not in reply
+
+    await _say(metiche_bot, monkeypatch, "2")
+
+    assert session.crudo_task_id == rows[1]["id"]
