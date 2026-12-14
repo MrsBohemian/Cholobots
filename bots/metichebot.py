@@ -2321,7 +2321,9 @@ def register_metiche(bot: commands.Bot):
             # nothing is being worked on; log_raw_time_block keeps a drift stretch off the task.
             close_focus_timer(session)
             await log_raw_time_block(ctx, activity, source=source)
-        active_time_sessions.pop(ctx.channel.id, None)
+        # Only drop the session this call closed: a newer one may have replaced it while logging awaited.
+        if active_time_sessions.get(ctx.channel.id) is session:
+            active_time_sessions.pop(ctx.channel.id, None)
 
     async def log_raw_time_block(
         ctx: commands.Context,
@@ -3189,8 +3191,8 @@ def register_metiche(bot: commands.Bot):
         spreadsheet has already accounted for known cash and expected work.
         This command saves the mission; !mbraindump and !mtoday build the work.
         """
-        await end_time_session(ctx, "new plan (!mengine)", source="mengine")
         await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
+        await end_time_session(ctx, "new plan (!mengine)", source="mengine")
 
         def check(message: discord.Message) -> bool:
             return (
@@ -3372,8 +3374,8 @@ def register_metiche(bot: commands.Bot):
 
     @bot.command(name="mschedule")
     async def mschedule(ctx: commands.Context):
-        await end_time_session(ctx, "new plan (!mschedule)", source="mschedule")
         await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
+        await end_time_session(ctx, "new plan (!mschedule)", source="mschedule")
         metiche = get_metiche()
         if metiche is None:
             await ctx.send("Metiche isn’t initialized yet.")
@@ -3644,8 +3646,8 @@ def register_metiche(bot: commands.Bot):
                   
     @bot.command(name="mtoday")
     async def mtoday(ctx: commands.Context):
-        await end_time_session(ctx, "new plan (!mtoday)", source="mtoday")
         await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
+        await end_time_session(ctx, "new plan (!mtoday)", source="mtoday")
     
         metiche = get_metiche()
         if metiche is None:
