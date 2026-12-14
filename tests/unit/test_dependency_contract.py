@@ -8,6 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DEV_TOOLS = ("pytest", "pytest-asyncio", "psycopg", "ruff", "pre-commit", "ty", "pyrefly")
+MANUALPARSE_TOOLS = ("pdfplumber", "pypdfium2", "pdfminer-six", "pillow")
 
 
 def _pyproject():
@@ -65,3 +66,23 @@ def test_pyrefly_is_pinned_exactly_and_locked():
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     locked = [p["version"] for p in lock["package"] if p["name"] == "pyrefly"]
     assert locked == [specs[0].split("==", 1)[1]]
+
+
+@pytest.mark.parametrize("tool", MANUALPARSE_TOOLS)
+def test_manualparse_tool_is_not_a_runtime_dependency(tool):
+    runtime = {_requirement_name(spec) for spec in _pyproject()["project"]["dependencies"]}
+    assert tool not in runtime
+
+
+@pytest.mark.parametrize("tool", MANUALPARSE_TOOLS)
+def test_manualparse_tool_is_not_exported_to_requirements_txt(tool):
+    exported = {
+        _requirement_name(line)
+        for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith(("#", " "))
+    }
+    assert tool not in exported
+
+
+def test_manualparse_group_is_a_default_group():
+    assert "manualparse" in _pyproject()["tool"]["uv"]["default-groups"]

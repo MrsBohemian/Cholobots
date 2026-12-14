@@ -15,7 +15,7 @@ TY ?= $(VENV_PY) -m ty
 # pyrefly is informational (spike #216): its own target, never part of check; CI runs it with continue-on-error.
 PYREFLY ?= $(VENV_PY) -m pyrefly
 # Production (Railway) installs requirements.txt, generated from uv.lock; --no-header keeps the file and stdout identical.
-UV_EXPORT := uv export --frozen --no-dev --no-hashes --no-header --no-emit-project
+UV_EXPORT := uv export --frozen --no-default-groups --no-hashes --no-header --no-emit-project
 
 .DEFAULT_GOAL := help
 .PHONY: help setup lock lock-check check-tools db-up db-down db-reset db-env run compile lint typecheck typecheck-pyrefly test test-integration check

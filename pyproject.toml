@@ -21,10 +21,19 @@ dev = [
     "ty==0.0.105",
     "pyrefly==1.4.1",
 ]
+# The PDF punch-list tool (story #407, tools/manualparse). Installed by uv sync, never exported to requirements.txt, never deployed.
+manualparse = [
+    "pdfplumber==0.11.11",
+    "pypdfium2==5.15.2",
+    "pydantic==2.14.3",
+    "pyyaml==6.0.3",
+]
 
 [tool.uv]
 # An application: uv installs the dependencies into .venv but never builds or installs cholobots itself.
 package = false
+# make setup and CI install both groups; the Makefile export passes --no-default-groups so Railway's requirements.txt stays runtime-only.
+default-groups = ["dev", "manualparse"]
 
 [tool.ty]
 # Preview at the pinned ty version; no baseline, every diagnostic fails.

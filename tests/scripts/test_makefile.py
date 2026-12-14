@@ -76,7 +76,7 @@ def test_lock_relocks_and_exports_runtime_requirements():
     lock = dry_run("lock")
     assert "uv lock" in lock
     assert "uv export" in lock
-    assert "--no-dev" in lock
+    assert "--no-default-groups" in lock
     assert "-o requirements.txt" in lock
 
 
