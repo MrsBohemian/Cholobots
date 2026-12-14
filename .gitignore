@@ -11,3 +11,4 @@ output/
 .supabase-local/
 .mcp.json
 .claude/settings.local.json
+/manualparse-out/

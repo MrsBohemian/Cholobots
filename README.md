@@ -99,6 +99,10 @@ If a reset fails on a seed statement, the seed has drifted from the migrations: 
 
 Owner only, once per machine. `supabase login` stores the access token in the CLI's own home-directory or keychain storage (or export `SUPABASE_ACCESS_TOKEN` through direnv); it never goes in the repo. Then `supabase link --project-ref <hosted project ref>`; with CLI 2.121.0 the access token is enough, since the CLI uses a temporary login role and needs no database password. The link state lives in `supabase/.temp/`, which is git-ignored. Do not run `supabase db push` or any other write against the hosted project outside the go-live checklist; migrations reach it only through the gated workflow in [docs/database-migrations.md](docs/database-migrations.md).
 
+## PDF manual to punch list
+
+Give it a shed's PDF assembly manual and it produces a punch list Heaven can read and correct: her usual opening steps, then one task per step in the manual with its page numbers, plus the full parts and hardware list with quantities for checking the kit. A short report lists anything it was not sure about. When she is happy with the list, its lines are pasted into `!crudoproject`. It runs from the command line or from Claude Code, writes no database rows, and needs no bot. Usage, settings and the live evaluation are in [tools/manualparse/README.md](tools/manualparse/README.md); the Claude Code skill is `.claude/skills/manual-punchlist/SKILL.md`.
+
 ## Running the bot
 
 `make run` checks that `.env` points at the local Supabase stack (`scripts/check_local_env.py`), then starts the bot; `python cholobots.py` skips the check. Either way it connects to Discord with the token in `.env`, so use your own test bot and never point a local `.env` at the hosted Supabase project or the production Discord token. Coding agents never start the bot.
@@ -176,6 +180,8 @@ Access, the branch and pull-request flow, database changes, the command checklis
 - `bots/` — one module per persona
 - `db/database.py` — legacy SQLite helpers plus the Supabase `metiche_weekly` accessors
 - `config.py` — env loading and the AI settings and the shared OpenAI-compatible client
+- `ai_settings.py` — the AI settings types and resolver, with no import-time side effects; `config.py` imports them
+- `tools/manualparse/` — PDF manual to punch list tool (see above)
 - `mobile/` — static dashboards, published to GitHub Pages by `.github/workflows/pages.yml`. For a page's full history use `git log -- mobile/<file> <file>` (commits before the subtree import use the old path).
 - `supabase/` — Supabase CLI project: `config.toml` for the local stack and `migrations/`, the database schema of record, starting from a baseline dumped from the hosted project
 - `Makefile` — setup, local stack, run, check and test targets (`make help`)
