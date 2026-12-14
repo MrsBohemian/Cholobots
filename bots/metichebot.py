@@ -418,7 +418,7 @@ def replace_days(_: Dict[str, List[Any]], incoming: Dict[str, List[Any]]) -> Dic
 
 
 def total_minutes(blocks: List[Dict[str, Any]]) -> int:
-    return int(sum(int(block.get("duration_minutes", 0) or 0) for block in blocks))
+    return int(sum(int(block.get("duration_minutes", 0) or 0) for block in blocks if not block.get("paused")))
 
 
 def minutes_to_label(minutes: int) -> str:
@@ -813,7 +813,10 @@ async def record_time_block(
     task_scoped=False writes the labor row against the linked project with no task, so time that
     was not spent on the planned task (drift) does not count toward that task's minutes.
     A failed labor write is printed and, when labor_errors is given, appended to it so the caller can warn.
+    A segment closed while the session is paused is a break: it is kept as a block flagged `paused`,
+    writes no Crudo labor and is left out of the day's total.
     """
+    paused = session.current_state == "paused"
     duration = max(0, int((now - parse_iso(session.last_timestamp)).total_seconds() // 60))
     block: Dict[str, Any] = {
         "date": session.date_iso,
@@ -828,6 +831,7 @@ async def record_time_block(
         "crudo_project_name": session.crudo_project_name,
         "crudo_task_id": session.crudo_task_id,
         "crudo_task_name": session.crudo_task_name,
+        "paused": paused,
     }
     block.update(extra or {})
     session.blocks.append(block)
@@ -835,7 +839,7 @@ async def record_time_block(
     # message must not close the same interval again and double-insert labor.
     session.last_timestamp = now.isoformat()
 
-    if session.crudo_project_id and duration > 0:
+    if session.crudo_project_id and duration > 0 and not paused:
         try:
             # Sync Supabase insert: keep it off the event loop (CLAUDE.md, Blocking I/O).
             await asyncio.to_thread(
@@ -2389,8 +2393,12 @@ def register_metiche(bot: commands.Bot):
                 metiche.push_task_summary_json, build_raw_time_payload(session)
             )
 
+            if block.get("paused"):
+                first_line = f"☕ Break: {minutes_to_label(duration)}, no cuenta como trabajo"
+            else:
+                first_line = f"⏱️ Logged {minutes_to_label(duration)} on {session.active_task or 'unassigned focus'}"
             msg = (
-                f"⏱️ Logged {minutes_to_label(duration)} on {session.active_task or 'unassigned focus'}\n"
+                f"{first_line}\n"
                 f"Update: {activity_text}\n"
                 f"Total accounted today: {build_raw_time_payload(session)['total_label']}"
             )
@@ -2600,7 +2608,7 @@ def register_metiche(bot: commands.Bot):
             close_focus_timer(session)
             
             session.current_state = "paused"
-            session.paused_task = previous_focus
+            session.paused_task = previous_focus or session.paused_task
             session.active_task = None
             session.focus_started_at = None
             
@@ -2618,7 +2626,7 @@ def register_metiche(bot: commands.Bot):
                 "paused_task": previous_focus,
             })
             await save_active_day_state(ctx, session)
-            await ctx.send(f"⏸️ Paused: {previous_focus or '(no active focus)'}\nReason: {reason}")
+            await ctx.send(f"⏸️ Paused: {session.paused_task or '(no active focus)'}\nReason: {reason}")
             return True
 
         if lower.startswith("resume"):
