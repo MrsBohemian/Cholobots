@@ -7,7 +7,8 @@ import pytest
 from .conftest import DEFAULT_NOW
 from .fakes import TIMEOUT, FakeChannel, FakeContext, FakeGuild, FakeMessage, FakeUser, get_listener
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+# metiche_sqlite: a new plan over a live session logs its final block, which writes a SQLite check-in (bug #372).
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio, pytest.mark.usefixtures("metiche_sqlite")]
 
 CHANNEL_ID = 910000000000000011
 HEAVEN_ID = 823352347715174421

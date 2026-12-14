@@ -272,6 +272,14 @@ def factories(db):
     return Factories(db)
 
 
+@pytest.fixture
+def metiche_sqlite(bot_modules):
+    """Create the SQLite tables insert_metiche_checkin writes to, as cholobots.on_ready does."""
+    import db.database
+
+    db.database.init_metiche_db()
+
+
 @pytest_asyncio.fixture
 async def metiche_bot(bot_modules):
     bot = fakes.make_bot()

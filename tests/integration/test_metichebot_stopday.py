@@ -7,21 +7,13 @@ import pytest
 
 from .fakes import TIMEOUT, FakeChannel, FakeContext, FakeGuild, FakeMessage, FakeUser, get_listener
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio, pytest.mark.usefixtures("metiche_sqlite")]
 
 CHICAGO = ZoneInfo("America/Chicago")
 START = datetime(2031, 1, 15, 10, 0, tzinfo=CHICAGO)
 STOP = datetime(2031, 1, 15, 10, 20, tzinfo=CHICAGO)
 CHANNEL_ID = 910000000000000005
 AUTHOR_ID = 823352347715174421
-
-
-@pytest.fixture(autouse=True)
-def metiche_sqlite(bot_modules):
-    """Create the SQLite tables insert_metiche_checkin writes to, as cholobots.on_ready does."""
-    import db.database
-
-    db.database.init_metiche_db()
 
 
 def _linked_session(bot_modules, project, task):

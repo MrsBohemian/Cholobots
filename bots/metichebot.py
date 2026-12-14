@@ -2311,6 +2311,18 @@ def register_metiche(bot: commands.Bot):
             session.daily_tasks,
         )
 
+    async def end_time_session(ctx: commands.Context, activity: str, source: str) -> None:
+        """Log the channel session's open stretch, then drop the session (!mstopday, or a new plan replacing it)."""
+        session = active_time_sessions.get(ctx.channel.id)
+        if session and session.setup_complete and session.active_task:
+            # Log the stretch since the last marker before the session goes away;
+            # log_raw_time_block finds the session by channel and pushes the final payload.
+            # No active_task means pause or done already closed the work segment and
+            # nothing is being worked on; log_raw_time_block keeps a drift stretch off the task.
+            close_focus_timer(session)
+            await log_raw_time_block(ctx, activity, source=source)
+        active_time_sessions.pop(ctx.channel.id, None)
+
     async def log_raw_time_block(
         ctx: commands.Context,
         activity: str,
@@ -3177,7 +3189,7 @@ def register_metiche(bot: commands.Bot):
         spreadsheet has already accounted for known cash and expected work.
         This command saves the mission; !mbraindump and !mtoday build the work.
         """
-        active_time_sessions.pop(ctx.channel.id, None)
+        await end_time_session(ctx, "new plan (!mengine)", source="mengine")
         await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
 
         def check(message: discord.Message) -> bool:
@@ -3360,7 +3372,7 @@ def register_metiche(bot: commands.Bot):
 
     @bot.command(name="mschedule")
     async def mschedule(ctx: commands.Context):
-        active_time_sessions.pop(ctx.channel.id, None)
+        await end_time_session(ctx, "new plan (!mschedule)", source="mschedule")
         await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
         metiche = get_metiche()
         if metiche is None:
@@ -3632,7 +3644,7 @@ def register_metiche(bot: commands.Bot):
                   
     @bot.command(name="mtoday")
     async def mtoday(ctx: commands.Context):
-        active_time_sessions.pop(ctx.channel.id, None)
+        await end_time_session(ctx, "new plan (!mtoday)", source="mtoday")
         await stop_ping_schedules_off_loop(ctx.channel.id, get_person_from_discord(ctx.author.id))
     
         metiche = get_metiche()
@@ -3897,14 +3909,7 @@ def register_metiche(bot: commands.Bot):
         if not session:
             await ctx.send("No active time session was running.")
             return
-        if session.setup_complete and session.active_task:
-            # Log the stretch since the last marker before the session goes away;
-            # log_raw_time_block finds the session by channel and pushes the final payload.
-            # No active_task means pause or done already closed the work segment and
-            # nothing is being worked on; log_raw_time_block keeps a drift stretch off the task.
-            close_focus_timer(session)
-            await log_raw_time_block(ctx, "stop day", source="stopday")
-        active_time_sessions.pop(ctx.channel.id, None)
+        await end_time_session(ctx, "stop day", source="stopday")
         payload = build_raw_time_payload(session)
         await ctx.send(f"Stopped today’s time session.\nTotal accounted: {payload['total_label']}\nBlocks logged: {payload['blocks_logged']}")
 
