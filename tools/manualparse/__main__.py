@@ -10,12 +10,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from tools.manualparse import check as checking
 from tools.manualparse import compare as comparison
 from tools.manualparse import readers, render
 from tools.manualparse.draft import load_draft
 from tools.manualparse.document import PageOutOfRange, PdfDocument
 
 EXIT_USAGE = 2
+EXIT_CHECK_FAILED = 1
 
 
 def _parse_crop(value: str) -> render.Crop:
@@ -50,6 +52,10 @@ def _parser() -> argparse.ArgumentParser:
     compare_cmd.add_argument("draft")
     compare_cmd.add_argument("golden")
 
+    check_cmd = sub.add_parser("check", help="the draft gate: exit 0 when no rule reports an error, 1 otherwise")
+    check_cmd.add_argument("pdf")
+    check_cmd.add_argument("draft", help="a .json, .yaml or .yml draft")
+
     render_cmd = sub.add_parser("render", help="a page (or crop) as a PNG file")
     render_cmd.add_argument("pdf")
     render_cmd.add_argument("--page", type=int, required=True, help="1-based PDF page")
@@ -78,13 +84,23 @@ def _compare(args: argparse.Namespace) -> None:
     _emit({"matches": result.matches, **dataclasses.asdict(result)})
 
 
-def _run(args: argparse.Namespace) -> None:
+def _check(args: argparse.Namespace) -> int:
+    draft = load_draft(Path(args.draft))
+    with PdfDocument(args.pdf) as doc:
+        report = checking.check(doc, draft)
+    _emit(dataclasses.asdict(report))
+    return 0 if report.passed else EXIT_CHECK_FAILED
+
+
+def _run(args: argparse.Namespace) -> int:
     if args.command == "render":
         _render(args)
-        return
+        return 0
+    if args.command == "check":
+        return _check(args)
     if args.command == "compare":
         _compare(args)
-        return
+        return 0
     with PdfDocument(args.pdf) as doc:
         if args.command == "pages":
             _emit(dataclasses.asdict(readers.pages(doc)))
@@ -102,16 +118,16 @@ def _run(args: argparse.Namespace) -> None:
             target = out / f"p{args.page:03d}.json"
             target.write_text(json.dumps(dataclasses.asdict(record), ensure_ascii=False, indent=2) + "\n")
             print(target)
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        _run(args)
+        return _run(args)
     except (PageOutOfRange, OSError, ValueError) as error:
         print(f"manualparse: {error}", file=sys.stderr)
         return EXIT_USAGE
-    return 0
 
 
 if __name__ == "__main__":
