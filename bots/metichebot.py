@@ -2810,7 +2810,7 @@ def register_metiche(bot: commands.Bot):
             change_binding = bool(requested) and normalize_task(requested) != normalize_task(previous_focus or "")
             crudo_task = None
             if change_binding:
-                target, crudo_task = resolve_focus_target(session, requested)
+                target, crudo_task = await asyncio.to_thread(resolve_focus_target, session, requested)
             else:
                 target = previous_focus or requested
             if not target:
@@ -2839,7 +2839,7 @@ def register_metiche(bot: commands.Bot):
 
             # Inside a Crudobot project a number/task label first means its punch
             # list, so Daniel moves task-to-task without re-picking the project.
-            target, crudo_task = resolve_focus_target(session, requested)
+            target, crudo_task = await asyncio.to_thread(resolve_focus_target, session, requested)
 
             if not target:
                 await ctx.send("Switch to what?")
