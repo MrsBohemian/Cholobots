@@ -2129,6 +2129,33 @@ def is_planned_task(tasks: List[Dict[str, Any]], text: str) -> bool:
         for task in normalize_daily_items(tasks)
     )
 
+
+def resolve_focus_target(session: TimeSession, requested: str) -> Tuple[str, Optional[Row]]:
+    """Resolve a `switch`/`resume` target: a punch-list step first when the day is job-linked
+    (full punch-list numbering, as `done <n>`), else today's list via resolve_focus."""
+    crudo_task = (
+        resolve_crudo_task_choice(session.crudo_project_id, requested)
+        if session.crudo_project_id
+        else None
+    )
+    if crudo_task:
+        return crudo_task.get("task_name") or requested, crudo_task
+    return resolve_focus(session.daily_tasks, requested), None
+
+
+def bind_focus_to_crudo(session: TimeSession, crudo_task: Optional[Row]) -> None:
+    """Point the session's labor at `crudo_task`; a non-step focus leaves the bound project."""
+    if crudo_task:
+        session.crudo_task_id = crudo_task.get("id")
+        session.crudo_task_name = crudo_task.get("task_name")
+    elif session.crudo_project_id:
+        # A non-punch-list focus is work outside the bound project.
+        session.crudo_project_id = None
+        session.crudo_project_name = None
+        session.crudo_task_id = None
+        session.crudo_task_name = None
+
+
 def close_focus_timer(
     session: TimeSession,
     ended_at: Optional[datetime] = None,
@@ -2778,11 +2805,21 @@ def register_metiche(bot: commands.Bot):
             return True
 
         if lower.startswith("resume"):
-            target = re.sub(r"^resume\s*", "", raw, flags=re.IGNORECASE).strip() or session.paused_task or session.active_task
+            requested = re.sub(r"^resume\s*", "", raw, flags=re.IGNORECASE).strip()
+            previous_focus = session.paused_task or session.active_task
+            change_binding = bool(requested) and normalize_task(requested) != normalize_task(previous_focus or "")
+            crudo_task = None
+            if change_binding:
+                target, crudo_task = resolve_focus_target(session, requested)
+            else:
+                target = previous_focus or requested
             if not target:
                 await ctx.send("Resume what? Try `resume kitchen`.")
                 return True
+            # Close the break first, while still paused and bound to the paused step (#375).
             await log_raw_time_block(ctx, f"resume: {target}", source="resume")
+            if change_binding:
+                bind_focus_to_crudo(session, crudo_task)
             start_focus_timer(session, target)
 
             sync_ping_focus(
@@ -2799,24 +2836,10 @@ def register_metiche(bot: commands.Bot):
 
         if lower.startswith("switch "):
             requested = raw[7:].strip()
-            crudo_task = None
 
-            # If we're already inside a Crudobot project, a number/task label first
-            # means its punch list. This lets Daniel move task-to-task without
-            # re-selecting the whole project from !mtoday.
-            if session.crudo_project_id:
-                crudo_task = resolve_crudo_task_choice(
-                    session.crudo_project_id,
-                    requested,
-                )
-
-            if crudo_task:
-                target = crudo_task.get("task_name") or requested
-            else:
-                target = resolve_focus(
-                    session.daily_tasks,
-                    requested,
-                )
+            # Inside a Crudobot project a number/task label first means its punch
+            # list, so Daniel moves task-to-task without re-picking the project.
+            target, crudo_task = resolve_focus_target(session, requested)
 
             if not target:
                 await ctx.send("Switch to what?")
@@ -2842,17 +2865,8 @@ def register_metiche(bot: commands.Bot):
                 )
             
             start_focus_timer(session, target)
+            bind_focus_to_crudo(session, crudo_task)
 
-            if crudo_task:
-                session.crudo_task_id = crudo_task.get("id")
-                session.crudo_task_name = crudo_task.get("task_name")
-            elif session.crudo_project_id:
-                # A non-punch-list switch is work outside the bound project.
-                session.crudo_project_id = None
-                session.crudo_project_name = None
-                session.crudo_task_id = None
-                session.crudo_task_name = None
-        
             sync_ping_focus(
                 ctx.channel.id,
                 session.person,
