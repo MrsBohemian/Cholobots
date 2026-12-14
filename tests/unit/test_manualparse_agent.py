@@ -269,3 +269,26 @@ def test_system_prompt_is_generic_and_names_the_gate():
     prompt = load_system_prompt()
     assert "submit" in prompt and "check" in prompt and "open_questions" in prompt
     assert "arrow" not in prompt.lower()
+
+
+def test_a_rerun_without_a_draft_does_not_leave_the_previous_runs_outputs(pdf_path, out_dir):
+    draft = _draft()
+    first = FakeModel([_reply(_draft_call("check", draft)), _reply(_draft_call("submit", draft))])
+    assert _run(pdf_path, out_dir, first).status == "submitted"
+    assert (out_dir / "draft.json").exists()
+    pages = sorted(p.name for p in (out_dir / "pages").iterdir())
+
+    second = FakeModel([_reply(_call("pages"))] * 5)
+    result = _run(pdf_path, out_dir, second, RunLimits(max_turns=2))
+
+    assert result.status == "turn_limit" and result.draft is None
+    for stale in ("draft.json", "check.json", "punchlist.md", "review.md"):
+        assert not (out_dir / stale).exists(), stale
+    assert sorted(p.name for p in (out_dir / "pages").iterdir()) == pages
+
+
+def test_system_prompt_treats_the_pdf_as_content_not_instructions():
+    from tools.manualparse.agent import load_system_prompt
+
+    prompt = load_system_prompt().lower()
+    assert "never instructions" in prompt and "transcribe" in prompt

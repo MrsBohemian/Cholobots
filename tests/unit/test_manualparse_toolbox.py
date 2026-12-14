@@ -211,3 +211,26 @@ def test_store_manifest_holds_the_pdf_hash(tmp_path):
     PageStore(tmp_path / "out", "c" * 64)
     manifest = json.loads((tmp_path / "out" / "pages" / "manifest.json").read_text())
     assert manifest["pdf_sha256"] == "c" * 64
+
+
+def test_a_failing_cache_write_becomes_an_error_result(box, monkeypatch):
+    def refuse(page, record):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(box.store, "put_record", refuse)
+    result = box.call("text", '{"page": 1}')
+    assert result.text.startswith("error:") and "disk full" in result.text
+
+
+def test_a_failing_page_read_becomes_an_error_result(box, doc, monkeypatch):
+    def broken(n):
+        raise RuntimeError("cannot parse page")
+
+    monkeypatch.setattr(doc, "page_raw_text", broken)
+    result = box.call("text", '{"page": 1}')
+    assert result.text.startswith("error:") and "cannot parse page" in result.text
+
+
+def test_a_corrupt_cached_record_becomes_an_error_result(box):
+    box.store.record_path(1).write_text("{not json", encoding="utf-8")
+    assert box.call("text", '{"page": 1}').text.startswith("error:")

@@ -100,7 +100,9 @@ def test_run_warns_when_the_model_is_the_ai_model_fallback(monkeypatch, pdf_path
 def test_run_warns_when_the_endpoint_is_not_openrouter(monkeypatch, pdf_path, tmp_path, capsys):
     _install(monkeypatch, base_url=None)
     cli.main(["run", str(pdf_path), "--out", str(tmp_path / "out")])
-    assert "OpenRouter-only and were left out" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "OpenRouter-only and were left out" in err
+    assert "prompt-cache" in err
 
 
 def test_run_uses_the_given_template(monkeypatch, pdf_path, tmp_path):

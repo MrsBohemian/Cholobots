@@ -1,5 +1,5 @@
 # ABOUTME: The real ChatModel for `manualparse run`: Chat Completions through an OpenAI-compatible client.
-# ABOUTME: OpenRouter-only request fields and the prompt-cache breakpoint are built here; tests use a recording stand-in.
+# ABOUTME: OpenRouter-only request fields and the prompt-cache breakpoint are built (and sent only to OpenRouter) here; tests use a recording stand-in.
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -91,7 +91,7 @@ class OpenAIChatModel:
     ) -> ModelReply:
         response = self._client.chat.completions.create(
             model=self._model,
-            messages=_with_cached_system(messages),
+            messages=_with_cached_system(messages) if is_openrouter(self._base_url) else list(messages),
             tools=list(tools),
             tool_choice="auto",
             extra_body=request_extras(self._base_url),

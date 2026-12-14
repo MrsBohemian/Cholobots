@@ -177,3 +177,17 @@ def test_reply_with_no_usage_at_all_is_zero_tokens():
     model, _ = _model(_completion(content="x", usage=None))
     reply = model.complete([{"role": "user", "content": "go"}], chat_tools())
     assert (reply.prompt_tokens, reply.completion_tokens, reply.cost) == (0, 0, None)
+
+
+def test_system_message_stays_plain_text_off_openrouter():
+    model, recorder = _model(_completion(content="hi"), base_url="https://api.openai.com/v1")
+    model.complete([{"role": "system", "content": "sys"}, {"role": "user", "content": "go"}], chat_tools())
+
+    assert recorder.requests[0]["messages"][0] == {"role": "system", "content": "sys"}
+    assert "cache_control" not in json.dumps(recorder.requests[0]["messages"])
+
+
+def test_system_message_stays_plain_text_with_no_base_url():
+    model, recorder = _model(_completion(content="hi"), base_url=None)
+    model.complete([{"role": "system", "content": "sys"}], chat_tools())
+    assert recorder.requests[0]["messages"][0] == {"role": "system", "content": "sys"}

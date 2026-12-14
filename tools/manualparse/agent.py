@@ -158,6 +158,9 @@ def _image_message(images: list[tuple[Path, bytes]]) -> ChatCompletionUserMessag
     return {"role": "user", "content": parts}
 
 
+_RUN_OUTPUTS = ("draft.json", "check.json", "punchlist.md", "review.md")
+
+
 def run_agent(
     model: ChatModel,
     toolbox: Toolbox,
@@ -169,6 +172,8 @@ def run_agent(
     template: Path = writing.DEFAULT_TEMPLATE,
 ) -> RunResult:
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in _RUN_OUTPUTS:  # a rerun into the same --out must not leave the last run's draft behind
+        (out_dir / stale).unlink(missing_ok=True)
     results_dir = out_dir / "tool-results"
     results_dir.mkdir(exist_ok=True)
     transcript = _Transcript(out_dir, clock)

@@ -150,8 +150,8 @@ def _agent_run(args: argparse.Namespace) -> int:
         )
     if not is_openrouter(settings.base_url):
         print(
-            "manualparse: the endpoint is not OpenRouter; fallback models, provider routing and cost logging "
-            "are OpenRouter-only and were left out",
+            "manualparse: the endpoint is not OpenRouter; fallback models, provider routing, cost logging "
+            "and the prompt-cache breakpoint are OpenRouter-only and were left out",
             file=sys.stderr,
         )
     out = Path(args.out)

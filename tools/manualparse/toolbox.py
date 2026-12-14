@@ -193,6 +193,8 @@ class Toolbox:
             return _error(f"invalid arguments for {name}: {exc}")
         except (PageOutOfRange, ValueError) as exc:
             return _error(str(exc))
+        except Exception as exc:  # a failed page read or cache write must reach the model, never end the run
+            return _error(f"{name} failed: {type(exc).__name__}: {exc}; try again or use another tool")
 
     def _dispatch(self, name: ToolName, args: _Args) -> ToolResult:
         if isinstance(args, RenderArgs):
