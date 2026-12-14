@@ -20,24 +20,23 @@ How to run Cholobots against a separate Discord server and the local Supabase st
 
 ## 2. Server layout
 
+Jon's test server is **Uncle Jon's Garage** (server id `1328838855474024499`), with the test bot **Cholobots Test App** (user id `1576995200902111382`). Ids are not secrets. Another developer creating their own server uses the same channel names.
+
 | Channel | Purpose | Id |
 |---|---|---|
-| `#general` | everyday commands | TODO (fill in) |
-| `#metiche-time` | `!mtoday` time sessions | TODO (fill in) |
-| `#transportation` | Vueltabot trips; its id goes in `TRANSPORTATION_CHANNEL_ID` | TODO (fill in) |
-| `#receipts` | Crudobot receipt flow | TODO (fill in) |
+| `#general` | everyday commands | `1328838856149172268` |
+| `#metiche-time` | `!mtoday` time sessions | `1582153129133084753` |
+| `#transportation` | Vueltabot trips; its id goes in `TRANSPORTATION_CHANNEL_ID` | `1582153222532108388` |
+| `#receipts-test` | Crudobot receipt flow | `1577055471930573031` |
+| `#bot-alerts` | private alert channel for the bots' own error reports (story #456) | `1582153273539039350` |
 
-Server id: TODO (fill in). Ids are not secrets.
+A private channel works as long as the test bot is added to it with View Channel, Send Messages and Read Message History.
 
 ## 3. Test accounts
 
-One account per seed person. List each Discord id next to the seed row it maps to:
+Test with your own Discord account; no per-person test accounts are kept. Mapping Discord accounts to seed people belongs to the profiles that story #40 adds.
 
-| Person (seed row) | Discord id |
-|---|---|
-| TODO | TODO |
-
-`DISCORD_USER_TO_PERSON` (`bots/metichebot.py:120`) only knows the four production ids, so test accounts become `UNKNOWN:<id>` and Metichebot gives each one its own `daily_tasks` key (`unknown:<id>`), starting empty; the seeded `heaven` tasks are not shown to them.
+`DISCORD_USER_TO_PERSON` (`bots/metichebot.py`) only knows the four production ids, so test accounts become `UNKNOWN:<id>` and Metichebot gives each one its own `daily_tasks` key (`unknown:<id>`), starting empty; the seeded `heaven` tasks are not shown to them.
 
 ## 4. Rules
 
