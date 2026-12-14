@@ -13,7 +13,7 @@ KEY_LINE = re.compile(r"^\s*(#\s*)?([A-Z][A-Z0-9_]*)=(.*)$")
 
 
 def _source_files():
-    files = [ROOT / "cholobots.py", ROOT / "config.py"]
+    files = [ROOT / "cholobots.py", ROOT / "config.py", ROOT / "ai_settings.py"]
     files += sorted((ROOT / "db").glob("*.py"))
     files += sorted((ROOT / "bots").glob("*.py"))
     return files
@@ -137,8 +137,8 @@ def test_env_example_points_supabase_at_the_local_stack():
     assert value == f"http://127.0.0.1:{local_api_port()}"
 
 
-def _config_string_constant(name):
-    tree = ast.parse((ROOT / "config.py").read_text(encoding="utf-8"))
+def _settings_string_constant(name):
+    tree = ast.parse((ROOT / "ai_settings.py").read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign):
             targets, value = node.targets, node.value
@@ -150,12 +150,12 @@ def _config_string_constant(name):
             if isinstance(target, ast.Name) and target.id == name:
                 assert isinstance(value, ast.Constant)
                 return value.value
-    raise AssertionError(f"{name} not found in config.py")
+    raise AssertionError(f"{name} not found in ai_settings.py")
 
 
 def test_env_example_reasoning_effort_names_the_literal_opt_out_and_default():
     _value, _commented, preceding = example_entries()["AI_SUMMARY_REASONING_EFFORT"]
-    omit = _config_string_constant("OMIT_REASONING_EFFORT")
-    default = _config_string_constant("DEFAULT_SUMMARY_REASONING_EFFORT")
+    omit = _settings_string_constant("OMIT_REASONING_EFFORT")
+    default = _settings_string_constant("DEFAULT_SUMMARY_REASONING_EFFORT")
     assert f"AI_SUMMARY_REASONING_EFFORT={omit}" in preceding
     assert f"unset means {default}" in preceding
