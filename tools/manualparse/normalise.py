@@ -2,12 +2,15 @@
 # ABOUTME: Pure functions over Word values; no per-brand rules and no knowledge of what a part number looks like.
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from tools.manualparse.document import Word
 
 SAME_LINE_TOLERANCE = 1.0
 MAX_GAP_IN_LINE_HEIGHTS = 0.6
+# The last piece of a code may carry a one or two letter variant mark (66183L, 66183R).
+_TAIL_PIECE = re.compile(r"[0-9]+[A-Za-z]{0,2}")
 
 
 def _same_line(a: Word, b: Word) -> bool:
@@ -15,7 +18,7 @@ def _same_line(a: Word, b: Word) -> bool:
 
 
 def _should_merge(a: Word, b: Word) -> bool:
-    if not (a.text.isdigit() and b.text.isdigit() and _same_line(a, b)):
+    if not (a.text.isdigit() and _TAIL_PIECE.fullmatch(b.text) and _same_line(a, b)):
         return False
     gap = b.x0 - a.x1
     height = max(a.bottom - a.top, b.bottom - b.top)
@@ -45,7 +48,7 @@ def _lines(words: Sequence[Word]) -> list[list[Word]]:
 
 
 def join_kerned_digits(words: Sequence[Word]) -> list[Word]:
-    """Merges neighbouring all-digit words on one line whose gap is under about one digit width."""
+    """Merges an all-digit word with the digit word after it (which may end in a variant letter) when the gap is under about one digit width."""
     merged: list[Word] = []
     for line in _lines(words):
         current = line[0]

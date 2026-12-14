@@ -51,3 +51,13 @@ def test_words_to_text_orders_lines_top_to_bottom_and_words_left_to_right():
         w("hello", 10, 35, top=100.4, bottom=110.4),
     ]
     assert words_to_text(words) == "hello world\nsecond"
+
+
+@pytest.mark.parametrize("left, right, expected", [("661", "83L", "66183L"), ("661", "83R", "66183R")])
+def test_left_right_suffix_on_the_last_digit_group_still_merges(left, right, expected):
+    assert texts(join_kerned_digits([w(left, 10, 30), w(right, 30, 50)])) == [expected]
+
+
+@pytest.mark.parametrize("left, right", [("83L", "12"), ("65", "103LRX"), ("65", "L")])
+def test_suffix_rule_stays_narrow(left, right):
+    assert texts(join_kerned_digits([w(left, 10, 21), w(right, 22, 40)])) == [left, right]
