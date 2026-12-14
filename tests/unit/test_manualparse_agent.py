@@ -13,7 +13,7 @@ from openai.types.chat import (
 )
 
 from tests.unit.manualparse_pdf import TextRun, build_pdf
-from tools.manualparse.agent import ModelReply, RunLimits, ToolCall, run_agent
+from tools.manualparse.agent import ModelReply, RunLimits, ToolCall, is_requested_model, run_agent
 from tools.manualparse.document import PdfDocument
 from tools.manualparse.draft import Draft
 from tools.manualparse.toolbox import PageStore, Toolbox
@@ -329,6 +329,37 @@ def test_no_fallback_warning_when_the_requested_model_answers_every_turn(pdf_pat
     )
 
     _run(pdf_path, out_dir, model, requested_model=SONNET)
+
+    assert capsys.readouterr().err == ""
+    assert "Fallback" not in (out_dir / "review.md").read_text()
+
+
+@pytest.mark.parametrize(
+    "answered, expected",
+    [
+        (SONNET, True),
+        ("gpt-5-mini-2025-08-07", True),
+        ("anthropic/claude-sonnet-5.5-20261001", True),
+        (TERRA, False),
+        ("gpt-5-mini-high", False),
+        ("gpt-5", False),
+    ],
+)
+def test_a_dated_snapshot_of_the_requested_model_is_not_a_fallback(answered, expected):
+    requested = SONNET if answered.startswith("anthropic/") or answered == TERRA else "gpt-5-mini"
+    assert is_requested_model(requested, answered) is expected
+
+
+def test_a_dated_snapshot_answer_prints_no_fallback_warning(pdf_path, out_dir, capsys):
+    draft = _draft()
+    model = FakeModel(
+        [
+            _reply(_draft_call("check", draft), model="gpt-5-mini-2025-08-07"),
+            _reply(_draft_call("submit", draft), model="gpt-5-mini-2025-08-07"),
+        ]
+    )
+
+    _run(pdf_path, out_dir, model, requested_model="gpt-5-mini")
 
     assert capsys.readouterr().err == ""
     assert "Fallback" not in (out_dir / "review.md").read_text()

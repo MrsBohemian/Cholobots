@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
+import re
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ EXIT_STOPPED_WITH_DRAFT = 2
 EXIT_STOPPED_NO_DRAFT = 3
 
 Status = Literal["submitted", "turn_limit", "token_limit"]
+_SNAPSHOT_SUFFIX = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8})$")
 _REASONS = {"turn_limit": "turn limit", "token_limit": "token limit"}
 
 
@@ -62,6 +64,11 @@ class ChatModel(Protocol):
     def complete(
         self, messages: Sequence[ChatCompletionMessageParam], tools: Sequence[ChatCompletionFunctionToolParam]
     ) -> ModelReply: ...
+
+
+def is_requested_model(requested: str, answered: str) -> bool:
+    """True for the requested id or a dated snapshot of it (OpenAI answers `gpt-5-mini` as `gpt-5-mini-2025-08-07`)."""
+    return _SNAPSHOT_SUFFIX.sub("", answered) == requested
 
 
 @dataclass(frozen=True)
@@ -105,7 +112,7 @@ class _Usage:
         if reply.cost is not None:
             self.costs.append(reply.cost)
         self.model = reply.model or self.model
-        if self.requested_model and reply.model and reply.model != self.requested_model:
+        if self.requested_model and reply.model and not is_requested_model(self.requested_model, reply.model):
             if not self.fallback_turns:
                 print(
                     f"manualparse: warning: requested {self.requested_model} but {reply.model} answered turn "

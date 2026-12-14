@@ -114,15 +114,23 @@ def test_request_carries_model_tools_and_the_openrouter_extras():
     assert request["extra_body"] == openrouter.request_extras(OPENROUTER)
 
 
-def test_every_request_caps_the_turn_with_max_tokens():
+def test_openrouter_requests_cap_the_turn_with_max_tokens():
     # Without a cap OpenRouter prices the request at the model's full output limit, and a small balance
     # then rejects the requested model and silently serves the cheaper fallback (bug #465).
     assert openrouter.MAX_TOKENS_PER_TURN == 8000
-    for base_url in (OPENROUTER, None):
-        model, recorder = _model(_completion(content="hi"), base_url=base_url)
-        model.complete([{"role": "user", "content": "go"}], chat_tools())
-        assert recorder.requests[0]["max_tokens"] == openrouter.MAX_TOKENS_PER_TURN
-        assert "max_completion_tokens" not in recorder.requests[0]
+    model, recorder = _model(_completion(content="hi"))
+    model.complete([{"role": "user", "content": "go"}], chat_tools())
+    assert recorder.requests[0]["max_tokens"] == openrouter.MAX_TOKENS_PER_TURN
+    assert "max_completion_tokens" not in recorder.requests[0]
+
+
+@pytest.mark.parametrize("base_url", [None, "https://api.openai.com/v1"])
+def test_other_endpoints_cap_the_turn_with_max_completion_tokens(base_url):
+    # OpenAI's own API rejects max_tokens for its reasoning models and accepts max_completion_tokens for all.
+    model, recorder = _model(_completion(content="hi"), base_url=base_url)
+    model.complete([{"role": "user", "content": "go"}], chat_tools())
+    assert recorder.requests[0]["max_completion_tokens"] == openrouter.MAX_TOKENS_PER_TURN
+    assert "max_tokens" not in recorder.requests[0]
 
 
 def test_request_without_openrouter_has_no_extra_body():

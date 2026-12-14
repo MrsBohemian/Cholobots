@@ -19,6 +19,8 @@ from tools.manualparse.agent import ModelReply, ToolCall
 FALLBACK_MODELS = ("openai/gpt-6.1-terra",)
 # OpenRouter prices an uncapped request at the model's full output limit, so a small balance rejects the
 # requested model and the cheaper fallback answers instead. 8,000 fits the largest draft written in one turn.
+# OpenRouter takes it as max_tokens; OpenAI's own API rejects that for reasoning models and wants
+# max_completion_tokens, which every current OpenAI chat model accepts.
 MAX_TOKENS_PER_TURN = 8000
 OPENROUTER_HOST = "openrouter.ai"
 
@@ -92,14 +94,24 @@ class OpenAIChatModel:
     def complete(
         self, messages: Sequence[ChatCompletionMessageParam], tools: Sequence[ChatCompletionFunctionToolParam]
     ) -> ModelReply:
-        response = self._client.chat.completions.create(
-            model=self._model,
-            messages=_with_cached_system(messages) if is_openrouter(self._base_url) else list(messages),
-            tools=list(tools),
-            tool_choice="auto",
-            max_tokens=MAX_TOKENS_PER_TURN,
-            extra_body=request_extras(self._base_url),
-        )
+        if is_openrouter(self._base_url):
+            response = self._client.chat.completions.create(
+                model=self._model,
+                messages=_with_cached_system(messages),
+                tools=list(tools),
+                tool_choice="auto",
+                max_tokens=MAX_TOKENS_PER_TURN,
+                extra_body=request_extras(self._base_url),
+            )
+        else:
+            response = self._client.chat.completions.create(
+                model=self._model,
+                messages=list(messages),
+                tools=list(tools),
+                tool_choice="auto",
+                max_completion_tokens=MAX_TOKENS_PER_TURN,
+                extra_body=None,
+            )
         message = response.choices[0].message
         calls = tuple(
             ToolCall(call.id, call.function.name, call.function.arguments)
