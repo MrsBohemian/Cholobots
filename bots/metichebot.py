@@ -2574,7 +2574,7 @@ def register_metiche(bot: commands.Bot):
         if not item:
             await ctx.send("Add what to the punch list? Try `add level pad`.")
             return
-        created = add_crudo_project_task(project_id, item)
+        created = await asyncio.to_thread(add_crudo_project_task, project_id, item)
         if not created:
             await ctx.send(
                 f"I couldn't add that step to {session.crudo_project_name}, mijo. Nothing changed. "
@@ -2582,7 +2582,7 @@ def register_metiche(bot: commands.Bot):
             )
             return
         try:
-            punch = fetch_crudo_project_tasks(project_id, include_completed=True)
+            punch = await asyncio.to_thread(fetch_crudo_project_tasks, project_id, True)
             step_no = next(
                 (idx for idx, row in enumerate(punch, start=1) if str(row.get("id")) == str(created.get("id"))),
                 len(punch),
@@ -2593,9 +2593,10 @@ def register_metiche(bot: commands.Bot):
             elif session.current_state == "paused":
                 lines.append(f"⏸️ Still paused: {session.paused_task or '(no active focus)'}")
             else:
+                pending = await asyncio.to_thread(format_pending_crudo_tasks, project_id)
                 lines.extend([
                     "",
-                    f"What's next?\n{format_pending_crudo_tasks(project_id)}",
+                    f"What's next?\n{pending}",
                     "",
                     "Reply with a task number, `add <new item>`, or `back`.",
                 ])
