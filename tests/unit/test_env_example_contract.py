@@ -16,6 +16,7 @@ def _source_files():
     files = [ROOT / "cholobots.py", ROOT / "config.py", ROOT / "ai_settings.py"]
     files += sorted((ROOT / "db").glob("*.py"))
     files += sorted((ROOT / "bots").glob("*.py"))
+    files += sorted((ROOT / "tools" / "manualparse").rglob("*.py"))
     return files
 
 
@@ -123,6 +124,7 @@ def test_env_example_transportation_channel_id_is_an_integer():
         "AI_MODEL",
         "AI_RECEIPT_MODEL",
         "AI_SUMMARY_MODEL",
+        "AI_MANUAL_MODEL",
         "AI_SUMMARY_REASONING_EFFORT",
     ],
 )

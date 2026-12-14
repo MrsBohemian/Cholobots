@@ -1,0 +1,115 @@
+# ABOUTME: Tests `manualparse run`: settings warnings, model wiring, template pass-through and the summary line.
+# ABOUTME: The settings loader and model class are replaced; no client is built and nothing leaves the process.
+import json
+
+import pytest
+
+from tests.unit.manualparse_pdf import TextRun, build_pdf
+from tools.manualparse import __main__ as cli
+from tools.manualparse.agent import ModelReply, ToolCall
+from tools.manualparse.settings import ManualSettings
+
+DRAFT = {
+    "manual_title": "Test Shed",
+    "steps": [
+        {
+            "label": "Step 1",
+            "number": 1,
+            "title": "Base",
+            "task": "Build the base",
+            "source_pages": [2],
+            "parts": [{"code": "11956", "name": "Base", "quantity": 1}],
+        }
+    ],
+    "parts_table": {
+        "source_pages": [1],
+        "entries": [{"code": "11956", "name": "Base", "quantity": 1, "kind": "part"}],
+    },
+}
+
+
+def _reply(name, arguments):
+    call = ToolCall("c", name, json.dumps(arguments))
+    return ModelReply(None, (call,), 10, 5, 0, 0.02, "fake/model")
+
+
+class ScriptedModel:
+    built: list[tuple] = []
+
+    def __init__(self, client, model, base_url):
+        ScriptedModel.built.append((model, base_url))
+        self.script = [_reply("check", {"draft": DRAFT}), _reply("submit", {"draft": DRAFT})]
+
+    def complete(self, messages, tools):
+        return self.script.pop(0)
+
+
+@pytest.fixture
+def pdf_path(tmp_path):
+    path = tmp_path / "m.pdf"
+    path.write_bytes(
+        build_pdf([[TextRun(72, 700, "Parts"), TextRun(72, 680, "11956")], [TextRun(72, 700, "Step 1 11956")]])
+    )
+    return path
+
+
+def _install(monkeypatch, *, base_url="https://openrouter.ai/api/v1", model="m", model_from_fallback=False):
+    settings = ManualSettings("unit-dummy", base_url, model, model_from_fallback)
+    ScriptedModel.built = []
+    monkeypatch.setattr(cli, "load_manual_settings", lambda: settings)
+    monkeypatch.setattr(cli, "OpenAIChatModel", ScriptedModel)
+
+
+def test_run_submits_and_prints_a_summary(monkeypatch, pdf_path, tmp_path, capsys):
+    _install(monkeypatch)
+    out = tmp_path / "out"
+
+    code = cli.main(["run", str(pdf_path), "--out", str(out)])
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert (out / "punchlist.md").exists()
+    assert "submitted" in captured.out
+    assert "2 turns" in captured.out
+    assert str(out) in captured.out
+    assert captured.err == ""
+    assert ScriptedModel.built == [("m", "https://openrouter.ai/api/v1")]
+
+
+def test_run_warns_when_the_model_is_the_ai_model_fallback(monkeypatch, pdf_path, tmp_path, capsys):
+    _install(monkeypatch, model="gpt-x", model_from_fallback=True)
+    cli.main(["run", str(pdf_path), "--out", str(tmp_path / "out")])
+    err = capsys.readouterr().err
+    assert "AI_MANUAL_MODEL is not set; using AI_MODEL=gpt-x" in err
+    assert "anthropic/claude-sonnet-5.5" in err
+
+
+def test_run_warns_when_the_endpoint_is_not_openrouter(monkeypatch, pdf_path, tmp_path, capsys):
+    _install(monkeypatch, base_url=None)
+    cli.main(["run", str(pdf_path), "--out", str(tmp_path / "out")])
+    assert "OpenRouter-only and were left out" in capsys.readouterr().err
+
+
+def test_run_uses_the_given_template(monkeypatch, pdf_path, tmp_path):
+    _install(monkeypatch)
+    template = tmp_path / "opening.txt"
+    template.write_text("Walk the site\n", encoding="utf-8")
+    out = tmp_path / "out"
+
+    cli.main(["run", str(pdf_path), "--out", str(out), "--template", str(template)])
+
+    punchlist = (out / "punchlist.md").read_text(encoding="utf-8")
+    assert "Walk the site" in punchlist
+    assert "check access to site" not in punchlist.lower()
+
+
+def test_run_without_a_key_is_a_one_line_error(monkeypatch, pdf_path, tmp_path, capsys):
+    def missing():
+        raise RuntimeError("AI_API_KEY (or OPENAI_API_KEY) is missing. Check your .env file.")
+
+    monkeypatch.setattr(cli, "load_manual_settings", missing)
+
+    code = cli.main(["run", str(pdf_path), "--out", str(tmp_path / "out")])
+
+    assert code == 2
+    assert capsys.readouterr().err == "manualparse: AI_API_KEY (or OPENAI_API_KEY) is missing. Check your .env file.\n"

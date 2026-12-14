@@ -8,6 +8,7 @@ import json
 import struct
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from tools.manualparse import check as checking
@@ -15,8 +16,12 @@ from tools.manualparse import compare as comparison
 from tools.manualparse import export as exporting
 from tools.manualparse import readers, render
 from tools.manualparse import write as writing
+from tools.manualparse.agent import RunLimits, load_system_prompt, run_agent
 from tools.manualparse.draft import load_draft
 from tools.manualparse.document import PageOutOfRange, PdfDocument
+from tools.manualparse.openrouter import OpenAIChatModel, is_openrouter
+from tools.manualparse.settings import load_manual_settings
+from tools.manualparse.toolbox import PageStore, StoreMismatch, Toolbox
 
 EXIT_USAGE = 2
 EXIT_CHECK_FAILED = 1
@@ -73,6 +78,17 @@ def _parser() -> argparse.ArgumentParser:
     render_cmd.add_argument("--crop", type=_parse_crop, help="x0,y0,x1,y1 in PDF points, origin top left")
     render_cmd.add_argument("--dpi", type=int, default=render.DEFAULT_DPI)
     render_cmd.add_argument("--out", required=True, help="PNG file to write")
+
+    run_cmd = sub.add_parser(
+        "run",
+        help="unattended: a model drives the tools and submits a checked draft (a paid AI call)",
+        description="Needs a model with tool calling and image input; set AI_MANUAL_MODEL (see .env.example).",
+    )
+    run_cmd.add_argument("pdf")
+    run_cmd.add_argument("--out", required=True, help="output directory (draft, punchlist.md, review.md, transcript)")
+    run_cmd.add_argument("--max-turns", type=int, default=RunLimits.max_turns)
+    run_cmd.add_argument("--max-tokens", type=int, default=RunLimits.max_tokens, help="prompt plus completion budget")
+    run_cmd.add_argument("--template", help="file of opening steps, one per line (# comments allowed)")
     return parser
 
 
@@ -122,7 +138,48 @@ def _export(args: argparse.Namespace) -> None:
         print(chunk)
 
 
+def _agent_run(args: argparse.Namespace) -> int:
+    from openai import OpenAI
+
+    settings = load_manual_settings()
+    if settings.model_from_fallback:
+        print(
+            f"manualparse: AI_MANUAL_MODEL is not set; using AI_MODEL={settings.model}. "
+            "The pilot uses anthropic/claude-sonnet-5.5",
+            file=sys.stderr,
+        )
+    if not is_openrouter(settings.base_url):
+        print(
+            "manualparse: the endpoint is not OpenRouter; fallback models, provider routing and cost logging "
+            "are OpenRouter-only and were left out",
+            file=sys.stderr,
+        )
+    out = Path(args.out)
+    template = Path(args.template) if args.template else writing.DEFAULT_TEMPLATE
+    client = OpenAI(api_key=settings.api_key, base_url=settings.base_url)
+    model = OpenAIChatModel(client, settings.model, settings.base_url)
+    with PdfDocument(args.pdf) as doc:
+        toolbox = Toolbox(doc, Path(args.pdf), PageStore(out, doc.sha256))
+        result = run_agent(
+            model,
+            toolbox,
+            out,
+            RunLimits(max_turns=args.max_turns, max_tokens=args.max_tokens),
+            system_prompt=load_system_prompt(),
+            first_message=f"Turn the manual {Path(args.pdf).name} into a punch list draft.",
+            clock=lambda: datetime.now(UTC),
+            template=template,
+        )
+    cost = "unknown" if result.cost is None else f"${result.cost:.2f}"
+    print(
+        f"{result.status}: {result.turns} turns, {result.tokens} tokens, cost {cost}; output in {out}"
+    )
+    return result.exit_code
+
+
 def _run(args: argparse.Namespace) -> int:
+    if args.command == "run":
+        return _agent_run(args)
     if args.command == "write":
         _write(args)
         return 0
@@ -161,7 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         return _run(args)
-    except (PageOutOfRange, OSError, ValueError) as error:
+    except (PageOutOfRange, StoreMismatch, OSError, ValueError, RuntimeError) as error:
         print(f"manualparse: {error}", file=sys.stderr)
         return EXIT_USAGE
 

@@ -166,6 +166,7 @@ def run_agent(
     system_prompt: str,
     first_message: str,
     clock: Callable[[], datetime],
+    template: Path = writing.DEFAULT_TEMPLATE,
 ) -> RunResult:
     out_dir.mkdir(parents=True, exist_ok=True)
     results_dir = out_dir / "tool-results"
@@ -199,7 +200,7 @@ def run_agent(
                 completion_tokens=usage.completion_tokens,
                 cost_usd=usage.cost,
             )
-            writing.write(draft, out_dir, report=report, run=summary)
+            writing.write(draft, out_dir, template=template, report=report, run=summary)
             if status != "submitted":
                 _note_stop(out_dir / "review.md", f"{_REASONS[status]} after {len(usage.turns)} turns")
         (out_dir / "usage.json").write_text(
