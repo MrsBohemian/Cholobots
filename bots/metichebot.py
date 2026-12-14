@@ -4161,6 +4161,10 @@ def register_metiche(bot: commands.Bot):
                     return
                 await log_raw_time_block(ctx, message.content, source="active_day")
             except Exception as exc:
+                # A Crudo labor row written during this step (a drift, a pause, a time block) stays written,
+                # so rewinding the session would let a resend log the same time twice.
+                if session.labor_writes != snapshot.labor_writes:
+                    mark_persisted(exc)
                 # A failed Discord reply comes after labor and check-in were written; keep that accounting.
                 if not is_delivery_error(exc):
                     vars(session).update(vars(snapshot))
