@@ -2567,6 +2567,44 @@ def register_metiche(bot: commands.Bot):
         await ctx.send(f"🤔 No open item {target} on today's list. Nothing changed.")
         await show_active_day(ctx, session)
 
+    async def add_job_step(
+        ctx: commands.Context, session: TimeSession, project_id: str, item: str
+    ) -> None:
+        """Add a step found on site to the bound job's punch list; the running step and its timer carry on."""
+        if not item:
+            await ctx.send("Add what to the punch list? Try `add level pad`.")
+            return
+        created = add_crudo_project_task(project_id, item)
+        if not created:
+            await ctx.send(
+                f"I couldn't add that step to {session.crudo_project_name}, mijo. Nothing changed. "
+                "Try again, or add it in Crudobot with `!crudoproject`."
+            )
+            return
+        try:
+            punch = fetch_crudo_project_tasks(project_id, include_completed=True)
+            step_no = next(
+                (idx for idx, row in enumerate(punch, start=1) if str(row.get("id")) == str(created.get("id"))),
+                len(punch),
+            )
+            lines = [f"➕ Added to {session.crudo_project_name}: **{item}** (step {step_no})"]
+            if session.active_task:
+                lines.append(f"🟢 Still on: {session.active_task}. Pick step {step_no} when you get to it.")
+            elif session.current_state == "paused":
+                lines.append(f"⏸️ Still paused: {session.paused_task or '(no active focus)'}")
+            else:
+                lines.extend([
+                    "",
+                    f"What's next?\n{format_pending_crudo_tasks(project_id)}",
+                    "",
+                    "Reply with a task number, `add <new item>`, or `back`.",
+                ])
+            await ctx.send("\n".join(lines))
+        except Exception as exc:
+            # The step is already on the job; a resend would add it twice.
+            mark_persisted(exc)
+            raise
+
     async def show_active_day(ctx: commands.Context, session: TimeSession):
         tasks = normalize_daily_items(session.daily_tasks)
     
@@ -2659,6 +2697,9 @@ def register_metiche(bot: commands.Bot):
 
         if lower.startswith("add "):
             item = raw[4:].strip()
+            if session.crudo_project_id:
+                await add_job_step(ctx, session, session.crudo_project_id, item)
+                return True
             if not item:
                 await ctx.send("Add what? Try `add call inspector`.")
                 return True
@@ -3198,8 +3239,8 @@ def register_metiche(bot: commands.Bot):
             return True
 
         # A Crudobot project stays open after a child punch-list task is done.
-        # Bare numbers now select the next project task. `add` persists context;
-        # `back` is the explicit action that returns to the mtoday list.
+        # Bare numbers now select the next project task. `add` is handled at the top
+        # of the router; `back` is the explicit action that returns to the mtoday list.
         if (
             not session.active_task
             and session.current_state == "active"
@@ -3215,22 +3256,6 @@ def register_metiche(bot: commands.Bot):
                 await save_active_day_state(ctx, session)
                 await ctx.send(f"↩️ Left {project_name}. Back to today's list.")
                 await show_active_day(ctx, session)
-                return True
-
-            if lower.startswith("add "):
-                new_item = raw[4:].strip()
-                if not new_item:
-                    await ctx.send("Add what to the punch list?")
-                    return True
-                created = add_crudo_project_task(session.crudo_project_id, new_item)
-                if not created:
-                    await ctx.send("I couldn't add that punch-list item.")
-                    return True
-                await ctx.send(
-                    f"➕ Added to {session.crudo_project_name}: **{new_item}**\n\n"
-                    f"What's next?\n{format_pending_crudo_tasks(session.crudo_project_id)}\n\n"
-                    "Reply with a task number, `add <new item>`, or `back`."
-                )
                 return True
 
             crudo_task = resolve_crudo_task_choice(session.crudo_project_id, raw)
@@ -3344,6 +3369,7 @@ def register_metiche(bot: commands.Bot):
             "`done clean kitchen` — complete matching task\n\n"
     
             "`add call inspector` — add task to today\n"
+            "`add level pad` inside a job — add a step to the job's punch list; the current step keeps running\n"
             "`later clean garage` — park task for later\n\n"
     
             "`switch estimate followups` — switch focus\n"
