@@ -5,14 +5,23 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import struct
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from tools.manualparse import readers
+from tools.manualparse import readers, render
 from tools.manualparse.document import PageOutOfRange, PdfDocument
 
 EXIT_USAGE = 2
+
+
+def _parse_crop(value: str) -> render.Crop:
+    try:
+        x0, y0, x1, y1 = (float(part) for part in value.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"crop must be four numbers x0,y0,x1,y1, got {value!r}") from None
+    return (x0, y0, x1, y1)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -34,6 +43,13 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--raw", action="store_true", help="the text layer as the PDF reader gives it")
         if name == "dump":
             command.add_argument("--out", default=".", help="directory for pNNN.json")
+
+    render_cmd = sub.add_parser("render", help="a page (or crop) as a PNG file")
+    render_cmd.add_argument("pdf")
+    render_cmd.add_argument("--page", type=int, required=True, help="1-based PDF page")
+    render_cmd.add_argument("--crop", type=_parse_crop, help="x0,y0,x1,y1 in PDF points, origin top left")
+    render_cmd.add_argument("--dpi", type=int, default=render.DEFAULT_DPI)
+    render_cmd.add_argument("--out", required=True, help="PNG file to write")
     return parser
 
 
@@ -42,7 +58,19 @@ def _emit(value: object) -> None:
     sys.stdout.write("\n")
 
 
+def _render(args: argparse.Namespace) -> None:
+    data = render.render_page(args.pdf, args.page, dpi=args.dpi, crop=args.crop)
+    target = Path(args.out)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    width_px, height_px = struct.unpack(">II", data[16:24])
+    _emit({"page": args.page, "path": str(target), "width_px": width_px, "height_px": height_px})
+
+
 def _run(args: argparse.Namespace) -> None:
+    if args.command == "render":
+        _render(args)
+        return
     with PdfDocument(args.pdf) as doc:
         if args.command == "pages":
             _emit(dataclasses.asdict(readers.pages(doc)))
