@@ -17,6 +17,9 @@ from openai.types.chat import (
 from tools.manualparse.agent import ModelReply, ToolCall
 
 FALLBACK_MODELS = ("openai/gpt-6.1-terra",)
+# OpenRouter prices an uncapped request at the model's full output limit, so a small balance rejects the
+# requested model and the cheaper fallback answers instead. 8,000 fits the largest draft written in one turn.
+MAX_TOKENS_PER_TURN = 8000
 OPENROUTER_HOST = "openrouter.ai"
 
 
@@ -94,6 +97,7 @@ class OpenAIChatModel:
             messages=_with_cached_system(messages) if is_openrouter(self._base_url) else list(messages),
             tools=list(tools),
             tool_choice="auto",
+            max_tokens=MAX_TOKENS_PER_TURN,
             extra_body=request_extras(self._base_url),
         )
         message = response.choices[0].message

@@ -169,6 +169,7 @@ def _agent_run(args: argparse.Namespace) -> int:
             first_message=f"Turn the manual {Path(args.pdf).name} into a punch list draft.",
             clock=lambda: datetime.now(UTC),
             template=template,
+            requested_model=settings.model,
         )
     cost = "unknown" if result.cost is None else f"${result.cost:.2f}"
     print(

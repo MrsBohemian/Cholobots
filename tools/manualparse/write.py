@@ -20,6 +20,9 @@ class RunSummary:
     prompt_tokens: int
     completion_tokens: int
     cost_usd: float | None = None
+    requested_model: str | None = None
+    fallback_models: tuple[str, ...] = ()
+    fallback_turns: int = 0
 
 
 def load_opening(template: Path) -> list[str]:
@@ -107,6 +110,12 @@ def render_review(draft: Draft, report: CheckReport | None, run: RunSummary | No
         lines.extend(f"- {question}" for question in draft.open_questions)
     if run is not None:
         lines.extend(["", "## Run", "", f"- Model: {run.model}", f"- Turns: {run.turns}"])
+        if run.fallback_turns:
+            answered = ", ".join(run.fallback_models)
+            lines.append(
+                f"- Fallback: {answered} answered {run.fallback_turns} of {run.turns} turns "
+                f"instead of {run.requested_model}"
+            )
         lines.append(f"- Tokens: {run.prompt_tokens} prompt, {run.completion_tokens} completion")
         if run.cost_usd is not None:
             lines.append(f"- Cost: ${run.cost_usd:.2f}")
