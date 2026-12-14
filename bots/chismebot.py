@@ -720,8 +720,15 @@ SESSION_FLOWS: List[Tuple[Dict[int, Session], str]] = [
 ]
 
 
+def _copy_session(session: Session) -> Session:
+    """Deep copy of a session that keeps its capture lock shared: a lock cannot be copied, and a restored
+    session must serialise with any save still holding the original."""
+    lock = session.get("lock")
+    return copy.deepcopy(session, {id(lock): lock} if lock is not None else None)
+
+
 def snapshot_user_sessions(user_id: int) -> List[Optional[Session]]:
-    return [copy.deepcopy(store[user_id]) if user_id in store else None for store, _ in SESSION_FLOWS]
+    return [_copy_session(store[user_id]) if user_id in store else None for store, _ in SESSION_FLOWS]
 
 
 def restore_user_sessions(user_id: int, snapshot: List[Optional[Session]]) -> None:

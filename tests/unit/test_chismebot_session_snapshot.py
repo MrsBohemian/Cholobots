@@ -1,5 +1,6 @@
 # ABOUTME: Unit tests for the Chismebot session snapshot helpers used by the listener failure guard.
 # ABOUTME: A failing step must leave every session entry as it was before the message, including popped ones.
+import threading
 
 
 def test_snapshot_restore_user_sessions_round_trip(chismebot):
@@ -46,3 +47,16 @@ def test_chisme_flow_noun_follows_listener_order(chismebot):
 
 def test_chisme_flow_noun_none_without_session(chismebot):
     assert chismebot.chisme_flow_noun(chismebot.snapshot_user_sessions(114)) is None
+
+
+def test_snapshot_keeps_the_lead_capture_lock_shared(chismebot):
+    # !lead sessions carry a threading.RLock that serialises their saves; it cannot be deep-copied,
+    # and a restored session must keep the same lock as any save still holding it.
+    uid = 115
+    lock = threading.RLock()
+    chismebot.lead_sessions[uid] = {"notes": ["a"], "lock": lock}
+    snapshot = chismebot.snapshot_user_sessions(uid)
+    chismebot.lead_sessions[uid]["notes"].append("b")
+    chismebot.restore_user_sessions(uid, snapshot)
+    assert chismebot.lead_sessions[uid]["notes"] == ["a"]
+    assert chismebot.lead_sessions[uid]["lock"] is lock
