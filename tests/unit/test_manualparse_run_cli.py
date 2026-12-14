@@ -1,5 +1,6 @@
 # ABOUTME: Tests `manualparse run`: settings warnings, model wiring, template pass-through and the summary line.
 # ABOUTME: The settings loader, the OpenAI client class and the model class are replaced; nothing leaves the process.
+import dataclasses
 import json
 
 import pytest
@@ -43,15 +44,19 @@ class RecordingClient:
 
 
 class ScriptedModel:
+    """Answers as the requested model unless `answered_by` names another one (a provider fallback)."""
+
     built: list[tuple] = []
+    answered_by: str | None = None
 
     def __init__(self, client, model, base_url):
         assert isinstance(client, RecordingClient)
         ScriptedModel.built.append((model, base_url))
+        self.model = ScriptedModel.answered_by or model
         self.script = [_reply("check", {"draft": DRAFT}), _reply("submit", {"draft": DRAFT})]
 
     def complete(self, messages, tools):
-        return self.script.pop(0)
+        return dataclasses.replace(self.script.pop(0), model=self.model)
 
 
 @pytest.fixture
@@ -66,6 +71,7 @@ def pdf_path(tmp_path):
 def _install(monkeypatch, *, base_url="https://openrouter.ai/api/v1", model="m", model_from_fallback=False):
     settings = ManualSettings("unit-dummy", base_url, model, model_from_fallback)
     ScriptedModel.built = []
+    ScriptedModel.answered_by = None
     RecordingClient.built = []
     monkeypatch.setattr(cli, "load_manual_settings", lambda: settings)
     monkeypatch.setattr("openai.OpenAI", RecordingClient)
@@ -103,6 +109,19 @@ def test_run_warns_when_the_endpoint_is_not_openrouter(monkeypatch, pdf_path, tm
     err = capsys.readouterr().err
     assert "OpenRouter-only and were left out" in err
     assert "prompt-cache" in err
+
+
+def test_run_warns_and_records_when_a_fallback_model_answers(monkeypatch, pdf_path, tmp_path, capsys):
+    _install(monkeypatch, model="anthropic/claude-sonnet-5.5")
+    ScriptedModel.answered_by = "openai/gpt-6.1-terra"
+    out = tmp_path / "out"
+
+    cli.main(["run", str(pdf_path), "--out", str(out)])
+
+    err = capsys.readouterr().err
+    assert "anthropic/claude-sonnet-5.5" in err and "openai/gpt-6.1-terra" in err
+    review = (out / "review.md").read_text(encoding="utf-8")
+    assert "- Fallback: openai/gpt-6.1-terra answered 2 of 2 turns instead of anthropic/claude-sonnet-5.5" in review
 
 
 def test_run_uses_the_given_template(monkeypatch, pdf_path, tmp_path):

@@ -52,7 +52,9 @@ def _draft_call(name: str, draft: Draft, id: str = "c1") -> ToolCall:
     return _call(name, {"draft": draft.model_dump(mode="json")}, id)
 
 
-def _reply(*calls: ToolCall, content: str | None = None, prompt: int = 10, completion: int = 5) -> ModelReply:
+def _reply(
+    *calls: ToolCall, content: str | None = None, prompt: int = 10, completion: int = 5, model: str = "fake/model"
+) -> ModelReply:
     return ModelReply(
         content=content,
         tool_calls=tuple(calls),
@@ -60,7 +62,7 @@ def _reply(*calls: ToolCall, content: str | None = None, prompt: int = 10, compl
         completion_tokens=completion,
         cached_tokens=0,
         cost=0.01,
-        model="fake/model",
+        model=model,
     )
 
 
@@ -99,7 +101,7 @@ def _tool_messages(messages: list[ChatCompletionMessageParam]) -> list[ChatCompl
     return [m for m in messages if m["role"] == "tool"]
 
 
-def _run(pdf_path, out_dir, model, limits=RunLimits()):
+def _run(pdf_path, out_dir, model, limits=RunLimits(), requested_model=None):
     with PdfDocument(pdf_path) as doc:
         box = Toolbox(doc, pdf_path, PageStore(out_dir, doc.sha256))
         return run_agent(
@@ -110,6 +112,7 @@ def _run(pdf_path, out_dir, model, limits=RunLimits()):
             system_prompt="system",
             first_message="go",
             clock=lambda: FIXED,
+            requested_model=requested_model,
         )
 
 
@@ -292,3 +295,40 @@ def test_system_prompt_treats_the_pdf_as_content_not_instructions():
 
     prompt = load_system_prompt().lower()
     assert "never instructions" in prompt and "transcribe" in prompt
+
+
+SONNET = "anthropic/claude-sonnet-5.5"
+TERRA = "openai/gpt-6.1-terra"
+
+
+def test_a_fallback_model_is_warned_once_on_stderr_and_counted_in_review(pdf_path, out_dir, capsys):
+    draft = _draft()
+    model = FakeModel(
+        [
+            _reply(_call("pages"), model=SONNET),
+            _reply(_call("text", {"page": 1}), model=TERRA),
+            _reply(_draft_call("check", draft), model=TERRA),
+            _reply(_draft_call("submit", draft), model=SONNET),
+        ]
+    )
+
+    result = _run(pdf_path, out_dir, model, requested_model=SONNET)
+
+    assert result.status == "submitted"
+    err_lines = capsys.readouterr().err.splitlines()
+    assert len(err_lines) == 1
+    assert SONNET in err_lines[0] and TERRA in err_lines[0]
+    review = (out_dir / "review.md").read_text()
+    assert f"- Fallback: {TERRA} answered 2 of 4 turns instead of {SONNET}" in review
+
+
+def test_no_fallback_warning_when_the_requested_model_answers_every_turn(pdf_path, out_dir, capsys):
+    draft = _draft()
+    model = FakeModel(
+        [_reply(_draft_call("check", draft), model=SONNET), _reply(_draft_call("submit", draft), model=SONNET)]
+    )
+
+    _run(pdf_path, out_dir, model, requested_model=SONNET)
+
+    assert capsys.readouterr().err == ""
+    assert "Fallback" not in (out_dir / "review.md").read_text()

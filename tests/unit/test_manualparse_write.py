@@ -135,6 +135,35 @@ def test_review_lists_open_questions_and_run_summary(golden):
     assert "0.91" in text
 
 
+def test_review_run_section_says_when_a_fallback_model_answered(golden):
+    run = RunSummary(
+        model="openai/gpt-6.1-terra",
+        turns=5,
+        prompt_tokens=1000,
+        completion_tokens=200,
+        requested_model="anthropic/claude-sonnet-5.5",
+        fallback_models=("openai/gpt-6.1-terra",),
+        fallback_turns=3,
+    )
+    text = render_review(golden, None, run)
+    run_section = text[text.index("## Run") :]
+    assert (
+        "- Fallback: openai/gpt-6.1-terra answered 3 of 5 turns instead of anthropic/claude-sonnet-5.5"
+        in run_section
+    )
+
+
+def test_review_run_section_has_no_fallback_line_when_the_requested_model_answered(golden):
+    run = RunSummary(
+        model="anthropic/claude-sonnet-5.5",
+        turns=5,
+        prompt_tokens=1000,
+        completion_tokens=200,
+        requested_model="anthropic/claude-sonnet-5.5",
+    )
+    assert "Fallback" not in render_review(golden, None, run)
+
+
 def test_review_without_report_does_not_claim_a_clean_check(golden):
     text = render_review(golden.model_copy(update={"open_questions": []}), None)
     assert "No problems found" not in text
