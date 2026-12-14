@@ -213,6 +213,93 @@ async def test_mstopday_while_paused_logs_no_work(
     assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
 
 
+def _paused_session(bot_modules, project, task):
+    session = _linked_session(bot_modules, project, task)
+    session.current_state = "paused"
+    session.active_task = None
+    session.paused_task = task["task_name"]
+    return session
+
+
+async def test_resume_after_pause_writes_no_labor_for_the_break(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    session = _linked_session(bot_modules, project, task)
+
+    chicago_clock(datetime(2031, 1, 15, 10, 20, tzinfo=CHICAGO))
+    await _say(metiche_bot, monkeypatch, "pause lunch")
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] == task["id"]
+    assert entries[0]["actual_minutes"] == 20
+
+    resumed_at = datetime(2031, 1, 15, 11, 20, tzinfo=CHICAGO)
+    chicago_clock(resumed_at)
+    channel = await _say(metiche_bot, monkeypatch, "resume")
+    assert len(_labor_entries(db, project)) == 1
+    assert session.current_state == "active"
+    assert session.active_task == task["task_name"]
+    assert session.last_timestamp == resumed_at.isoformat()
+    assert session.blocks[-1]["paused"] is True
+    replies = "\n".join(str(item) for item in channel.sent)
+    assert "Break: 1h" in replies
+    assert "Total accounted today: 20m" in replies
+
+    chicago_clock(datetime(2031, 1, 15, 11, 30, tzinfo=CHICAGO))
+    await _say(metiche_bot, monkeypatch, "set the first panel")
+    minutes = sorted(entry["actual_minutes"] for entry in _labor_entries(db, project))
+    assert minutes == [10, 20]
+    assert all(entry["task_id"] == task["id"] for entry in _labor_entries(db, project))
+
+
+async def test_message_while_paused_writes_no_labor(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    _paused_session(bot_modules, project, task)
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "back from lunch")
+
+    assert _labor_entries(db, project) == []
+
+
+async def test_switch_while_paused_writes_no_labor_for_the_break(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    tasks = db.table("crudo_project_tasks").select("*").eq("project_id", project["id"]).order("task_order").execute().data
+    session = _paused_session(bot_modules, project, tasks[0])
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "switch 2")
+
+    assert _labor_entries(db, project) == []
+    assert session.crudo_task_id == tasks[1]["id"]
+
+
+async def test_pause_twice_keeps_paused_task(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    session = _paused_session(bot_modules, project, task)
+    chicago_clock(STOP)
+
+    paused = await _say(metiche_bot, monkeypatch, "pause still lunch")
+
+    assert _labor_entries(db, project) == []
+    assert session.paused_task == task["task_name"]
+    assert f"⏸️ Paused: {task['task_name']}" in "\n".join(str(item) for item in paused.sent)
+
+    resumed = await _say(metiche_bot, monkeypatch, "resume")
+
+    assert f"▶️ Resumed: {task['task_name']}" in "\n".join(str(item) for item in resumed.sent)
+
+
 async def test_mstopday_while_waiting_for_next_task_logs_no_work(
     metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
 ):
