@@ -300,6 +300,83 @@ async def test_pause_twice_keeps_paused_task(
     assert f"▶️ Resumed: {task['task_name']}" in "\n".join(str(item) for item in resumed.sent)
 
 
+# Bug #405: `resume <other step>` moves the labor to that step, as `switch` does.
+async def test_resume_other_step_binds_labor_to_that_step(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    tasks = _task_rows(db, project)
+    session = _paused_session(bot_modules, project, tasks[0])
+    chicago_clock(STOP)
+
+    resumed = await _say(metiche_bot, monkeypatch, "resume 2")
+
+    assert _labor_entries(db, project) == []
+    assert session.crudo_task_id == tasks[1]["id"]
+    assert session.crudo_task_name == tasks[1]["task_name"]
+    assert session.active_task == tasks[1]["task_name"]
+    assert session.blocks[-1]["crudo_task_id"] == tasks[0]["id"]
+    assert f"▶️ Resumed: {tasks[1]['task_name']}" in "\n".join(str(item) for item in resumed.sent)
+
+    chicago_clock(datetime(2031, 1, 15, 10, 30, tzinfo=CHICAGO))
+    await _say(metiche_bot, monkeypatch, "set the first panel")
+
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] == tasks[1]["id"]
+    assert entries[0]["actual_minutes"] == 10
+
+
+async def test_resume_other_step_by_name_binds_that_step(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    tasks = _task_rows(db, project)
+    session = _paused_session(bot_modules, project, tasks[0])
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, f"resume {tasks[1]['task_name'].lower()}")
+
+    assert _labor_entries(db, project) == []
+    assert session.crudo_task_id == tasks[1]["id"]
+    assert session.active_task == tasks[1]["task_name"]
+
+
+async def test_resume_non_step_leaves_job(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    tasks = _task_rows(db, project)
+    session = _paused_session(bot_modules, project, tasks[0])
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, "resume call the supplier")
+
+    assert session.crudo_project_id is None
+    assert session.crudo_task_id is None
+    assert session.active_task == "call the supplier"
+
+    chicago_clock(datetime(2031, 1, 15, 10, 30, tzinfo=CHICAGO))
+    await _say(metiche_bot, monkeypatch, "left a voicemail")
+
+    assert _labor_entries(db, project) == []
+
+
+async def test_resume_paused_step_by_name_keeps_binding(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=2)
+    tasks = _task_rows(db, project)
+    session = _paused_session(bot_modules, project, tasks[0])
+    chicago_clock(STOP)
+
+    await _say(metiche_bot, monkeypatch, f"resume {tasks[0]['task_name'].upper()}")
+
+    assert session.crudo_project_id == project["id"]
+    assert session.crudo_task_id == tasks[0]["id"]
+    assert session.active_task == tasks[0]["task_name"]
+
+
 async def test_mstopday_while_waiting_for_next_task_logs_no_work(
     metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
 ):
