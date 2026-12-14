@@ -377,21 +377,47 @@ async def test_resume_paused_step_by_name_keeps_binding(
     assert session.active_task == tasks[0]["task_name"]
 
 
-async def test_mstopday_while_waiting_for_next_task_logs_no_work(
-    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
-):
-    # `done` clears active_task but leaves current_state "active"; the wait is not work.
-    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
-    task = _first_task(db, project)
+def _between_steps_session(bot_modules, project, task):
+    # The state `done` leaves on a job day: the project stays linked, no step is bound yet.
     session = _linked_session(bot_modules, project, task)
     session.current_state = "active"
+    session.active_task = None
+    session.crudo_task_id = None
+    session.crudo_task_name = None
+    return session
+
+
+# Bug #406: the wait between `done` and the next step is job time with no step.
+async def test_mstopday_between_steps_logs_wait_as_job_time(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    _between_steps_session(bot_modules, project, task)
+    chicago_clock(STOP)
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+
+    await metiche_bot.get_command("mstopday").callback(ctx)
+
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] is None
+    assert entries[0]["actual_minutes"] == 20
+    assert entries[0]["source"] == "metiche:stopday"
+    assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
+
+
+async def test_mstopday_between_items_without_project_logs_nothing(
+    metiche_bot, bot_modules, make_ctx, chicago_clock
+):
+    # `done` on a plain day clears active_task but leaves current_state "active"; the wait is not logged.
+    session = _plain_session(bot_modules, ["a", "b"])
     session.active_task = None
     chicago_clock(STOP)
     ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
 
     await metiche_bot.get_command("mstopday").callback(ctx)
 
-    assert _labor_entries(db, project) == []
     assert session.blocks == []
     assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
 
@@ -686,3 +712,108 @@ async def test_done_other_step_answers_a_pending_check_in(
 
     assert session.awaiting_checkin_response is False
     assert _task_statuses(db, project) == ["pending", "completed"]
+
+
+# Bug #406: picking the next step closes the wait as job time with no step, then times the step alone.
+async def test_next_step_pick_logs_wait_as_job_time_without_step(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(
+        name="Test Faucet 51", status="active", tasks_completed=1, tasks_pending=1
+    )
+    step = _task_rows(db, project)[1]
+    session = _between_steps_session(bot_modules, project, step)
+
+    chicago_clock(datetime(2031, 1, 15, 10, 15, tzinfo=CHICAGO))
+    channel = await _say(metiche_bot, monkeypatch, "2")
+
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] is None
+    assert entries[0]["actual_minutes"] == 15
+    assert entries[0]["source"] == "metiche:next_step"
+    assert session.crudo_task_id == step["id"]
+    assert session.active_task == step["task_name"]
+    assert "(no step)" in "\n".join(str(item) for item in channel.sent)
+
+    chicago_clock(STOP)
+    await _say(metiche_bot, monkeypatch, "done")
+
+    step_entries = [entry for entry in _labor_entries(db, project) if entry["task_id"] == step["id"]]
+    assert len(step_entries) == 1
+    assert step_entries[0]["actual_minutes"] == 5
+
+
+async def test_immediate_next_step_pick_logs_nothing_extra(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(
+        name="Test Faucet 51", status="active", tasks_completed=1, tasks_pending=1
+    )
+    step = _task_rows(db, project)[1]
+    session = _between_steps_session(bot_modules, project, step)
+    chicago_clock(START)
+
+    channel = await _say(metiche_bot, monkeypatch, "2")
+
+    assert _labor_entries(db, project) == []
+    assert "Logged" not in "\n".join(str(item) for item in channel.sent)
+    assert session.crudo_task_id == step["id"]
+
+
+async def test_back_between_steps_logs_wait_as_job_time(
+    metiche_bot, bot_modules, chicago_clock, factories, db, monkeypatch
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    session = _between_steps_session(bot_modules, project, task)
+    chicago_clock(datetime(2031, 1, 15, 10, 10, tzinfo=CHICAGO))
+
+    await _say(metiche_bot, monkeypatch, "back")
+
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] is None
+    assert entries[0]["actual_minutes"] == 10
+    assert entries[0]["source"] == "metiche:leave_project"
+    assert session.crudo_project_id is None
+
+
+async def test_plain_next_item_pick_closes_wait_unassigned(
+    metiche_bot, bot_modules, chicago_clock, monkeypatch
+):
+    session = _plain_session(bot_modules, ["a", "b", "c"])
+    session.daily_tasks[0]["done"] = True
+    session.active_task = None
+    session.focus_started_at = None
+    chicago_clock(datetime(2031, 1, 15, 10, 15, tzinfo=CHICAGO))
+
+    await _say(metiche_bot, monkeypatch, "2")
+
+    assert session.blocks[-1]["active_task"] is None
+    assert session.blocks[-1]["duration_minutes"] == 15
+    assert session.blocks[-1]["source"] == "next_item"
+    assert session.active_task == "b"
+
+
+@pytest.mark.parametrize(
+    ("command", "replies"),
+    [("mengine", [TIMEOUT]), ("mschedule", ["cancel"]), ("mtoday", ["cancel"])],
+)
+async def test_new_plan_between_steps_logs_wait_as_job_time(
+    metiche_bot, bot_modules, make_ctx, chicago_clock, factories, db, script_replies, command, replies
+):
+    project = factories.crudo_project(name="Test Faucet 51", status="active", tasks_pending=1)
+    task = _first_task(db, project)
+    _between_steps_session(bot_modules, project, task)
+    chicago_clock(STOP)
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+    script_replies(metiche_bot, ctx, replies)
+
+    await metiche_bot.get_command(command).callback(ctx)
+
+    entries = _labor_entries(db, project)
+    assert len(entries) == 1
+    assert entries[0]["task_id"] is None
+    assert entries[0]["actual_minutes"] == 20
+    assert CHANNEL_ID not in bot_modules["metichebot"].active_time_sessions
