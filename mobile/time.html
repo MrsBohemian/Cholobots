@@ -128,7 +128,8 @@ function todayInBotTimeZone() {
 function addDays(dateKey, days) {
   const d = new Date(dateKey + "T00:00:00Z");
   d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+  const pad = n => String(n).padStart(2, "0");
+  return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
 }
 
 // Same as week_of_monday in bots/metichebot.py: the Monday that starts dateKey's week.
