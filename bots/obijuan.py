@@ -17,6 +17,7 @@ Expected integration:
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import dataclass, asdict, field
 from typing import Any, Dict, List, Optional, cast
 
@@ -42,27 +43,19 @@ def response_rows(response: PostgrestAPIResponse) -> List[Row]:
     """Rows of a table query. PostgREST types them as JSON, but table rows are always objects."""
     return cast(List[Row], response.data or [])
 
-async def find_wtp_category(text: str) -> Optional[Dict[str, Any]]:
-    if supabase is None:
-        return None
-
-    response = (
-        supabase.table("wtp_category_keyword_rules")
-        .select("*")
-        .execute()
-    )
-
+def score_wtp_categories(rules: List[Row], text: str) -> Optional[Dict[str, Any]]:
+    """Best category for text: each keyword found as a whole word adds its priority (null counts as 1)."""
     text = text.lower()
-    scores: Dict[str, Any] = {}
+    scores: Dict[str, int] = {}
 
-    for row in response_rows(response):
-        keyword = row["keyword"].lower()
+    for row in rules:
+        keyword = (row.get("keyword") or "").strip().lower()
+        if not keyword or not re.search(rf"\b{re.escape(keyword)}\b", text):
+            continue
 
-        if keyword in text:
-            category = row["category"]
-            priority = row.get("priority", 1)
-
-            scores[category] = scores.get(category, 0) + priority
+        category = row["category"]
+        priority = row.get("priority")
+        scores[category] = scores.get(category, 0) + (1 if priority is None else priority)
 
     if not scores:
         return None
@@ -73,6 +66,19 @@ async def find_wtp_category(text: str) -> Optional[Dict[str, Any]]:
         "category": best_category,
         "score": scores[best_category]
     }
+
+
+async def find_wtp_category(text: str) -> Optional[Dict[str, Any]]:
+    if supabase is None:
+        return None
+
+    response = (
+        supabase.table("wtp_category_keyword_rules")
+        .select("*")
+        .execute()
+    )
+
+    return score_wtp_categories(response_rows(response), text)
 
 async def get_wtp_pricing(category: str) -> Optional[Row]:
     if supabase is None:
@@ -142,6 +148,9 @@ async def get_risk_factors(category: Optional[str]) -> List[str]:
 # -----------------------------------------------------------------------------
 
 QUESTS: Dict[str, Dict[str, Any]] = {}
+
+# The quest flow in order. `paid_closed` is reached only through !paid, which checks for a payout.
+QUEST_STATUSES = ("open", "accepted", "work_complete_pending_invoice", "paid_closed")
 QUEST_NOTES: List[Dict[str, Any]] = []
 QUEST_UPDATES: List[Dict[str, Any]] = []
 SITE_VISITS: Dict[str, Dict[str, Any]] = {}
@@ -338,19 +347,28 @@ async def update_quest_payout(
     if supabase is None:
         return {"ok": False, "reason": "Supabase not configured"}
 
-    matches = response_rows(
+    assignments = response_rows(
         supabase.table("obijuan_quest_assignments")
         .select("*")
         .eq("quest_id", slugify(quest_id))
-        .ilike("worker_name", f"%{worker_name}%")
-        .limit(5)
         .execute()
     )
 
-    if not matches:
-        return {"ok": False, "reason": "No matching accepted quest assignment"}
+    wanted = worker_name.strip().casefold()
+    exact = [a for a in assignments if str(a.get("worker_name") or "").strip().casefold() == wanted]
 
-    assignment = matches[0]
+    if len(exact) != 1:
+        # No exact name, or two workers share it: pay nobody and show the candidates.
+        similar = exact or [a for a in assignments if wanted in str(a.get("worker_name") or "").casefold()]
+        if not similar:
+            return {"ok": False, "reason": "No matching accepted quest assignment", "matches": []}
+        return {
+            "ok": False,
+            "reason": "Worker name is not an exact, unique match",
+            "matches": [str(a.get("worker_name")) for a in similar],
+        }
+
+    assignment = exact[0]
     rows = response_rows(
         supabase.table("obijuan_quest_assignments")
         .update({
@@ -574,7 +592,7 @@ class ObiJuan(commands.Cog):
             "`!oclockout` — clock out\n\n"
             "**Closeout**\n"
             "`!questdone <quest_id>` — mark work complete pending invoice\n"
-            "`!paid <quest_id>` — mark quest paid and closed"
+            "`!paid <quest_id>` — mark quest paid and closed (record the payout with !opayout first)"
         )
 
     @commands.command(name="oclockin")
@@ -629,6 +647,15 @@ class ObiJuan(commands.Cog):
         !questcreate kellie-mays "Kellie Mays" Deck stabilization and estimate visit
         """
         quest_id = slugify(quest_id)
+        existing = await get_quest(quest_id)
+        if existing:
+            await ctx.send(
+                f"🧭 La quest `{quest_id}` ya existe, homie "
+                f"({existing.get('customer_name')}, status `{existing.get('status')}`). "
+                "Pick another id; I won't overwrite it."
+            )
+            return
+
         quest = Quest(
             quest_id=quest_id,
             customer_name=customer_name.strip('"'),
@@ -669,12 +696,18 @@ class ObiJuan(commands.Cog):
             await ctx.send(f"Could not save quest price: {result.get('reason')}")
             return
 
-        quest = cast(Dict[str, Any], await update_quest(
+        quest = await update_quest(
             quest_id,
             status="accepted",
             accepted_by_user_id=ctx.author.id,
             accepted_by_name=ctx.author.display_name,
-        ))
+        )
+        if not quest:
+            await ctx.send(
+                f"Price saved, but I couldn't mark `{slugify(quest_id)}` accepted. "
+                f"Check `!questinfo {slugify(quest_id)}` before trying again."
+            )
+            return
 
         chisme = await unlock_chisme(quest["customer_name"])
         await ctx.send(
@@ -723,6 +756,16 @@ class ObiJuan(commands.Cog):
         if field not in allowed:
             await ctx.send(f"I can update: {', '.join(sorted(allowed))}")
             return
+
+        if field == "status":
+            value = value.strip().lower()
+            settable = [s for s in QUEST_STATUSES if s != "paid_closed"]
+            if value not in settable:
+                await ctx.send(
+                    f"Status can be: {', '.join(settable)}. "
+                    "To close a quest as paid use `!paid <quest_id>` after `!opayout`."
+                )
+                return
 
         quest = await update_quest(quest_id, **{field: value})
         if not quest:
@@ -866,6 +909,10 @@ class ObiJuan(commands.Cog):
             await ctx.send(f"No quest found for `{quest_id}`.")
             return
 
+        if quest.get("status") == "paid_closed":
+            await ctx.send(f"`{slugify(quest_id)}` is already `paid_closed`; no more payouts on it.")
+            return
+
         result = await update_quest_payout(
             quest_id=quest_id,
             worker_name=worker_name,
@@ -874,6 +921,15 @@ class ObiJuan(commands.Cog):
         )
 
         if not result.get("ok"):
+            matches = result.get("matches") or []
+            if matches:
+                names = ", ".join(f"`{name}`" for name in matches)
+                await ctx.send(
+                    f"🤔 `{worker_name}` no es exacto, homie. Workers on `{slugify(quest_id)}`: {names}.\n"
+                    f"Nobody got paid. Run it again with the exact name, e.g. "
+                    f"`!opayout {slugify(quest_id)} \"{matches[0]}\" {amount:g}`."
+                )
+                return
             await ctx.send(f"Could not save payout: {result.get('reason')}")
             return
 
@@ -975,8 +1031,25 @@ class ObiJuan(commands.Cog):
     @commands.command(name="paid")
     async def paid(self, ctx: commands.Context, quest_id: str) -> None:
         """
-        Mark quest paid/closed.
+        Mark quest paid/closed once at least one payout is recorded.
         """
+        quest = await get_quest(quest_id)
+        if not quest:
+            await ctx.send(f"No quest found for `{quest_id}`.")
+            return
+
+        if quest.get("status") == "paid_closed":
+            await ctx.send(f"`{slugify(quest_id)}` is already paid and closed.")
+            return
+
+        summary = await get_quest_labor_summary(quest_id)
+        if not any(row.get("paid_amount") is not None for row in summary["assignments"]):
+            await ctx.send(
+                f"No payout recorded for `{slugify(quest_id)}` yet, so I won't close it. "
+                f"Use `!opayout {slugify(quest_id)} <worker> <amount>` first."
+            )
+            return
+
         quest = await update_quest(quest_id, status="paid_closed")
         if not quest:
             await ctx.send(f"No quest found for `{quest_id}`.")
