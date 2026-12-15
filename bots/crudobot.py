@@ -350,6 +350,11 @@ def receipt_date_line(parsed: Dict[str, Any], today: date) -> str:
     return f"Date: {today.isoformat()} (today, no date found on the receipt)"
 
 
+def receipt_has_usable_data(parsed: Dict[str, Any]) -> bool:
+    """False when the parser read nothing worth saving: no line items and a zero total."""
+    return bool(parsed.get("items")) or money(parsed.get("total")) != 0
+
+
 def format_receipt_preview(project: Dict[str, Any], customer_name: str, parsed: Dict[str, Any], filename: str,
                            today: date) -> str:
     lines = [
@@ -1899,6 +1904,12 @@ def register_crudo(bot: commands.Bot) -> None:
                 return
         except Exception as exc:
             await ctx.send(f"I could not parse that receipt: `{type(exc).__name__}: {exc}`")
+            return
+        if not receipt_has_usable_data(parsed):
+            await ctx.send(
+                f"🤷 No pude leer nada en `{attachment.filename}`: no line items and a $0.00 total, "
+                "so there is nothing to save. Send `!crudoreceipt` again with a clearer photo or PDF."
+            )
             return
 
         now = receipt_now()
