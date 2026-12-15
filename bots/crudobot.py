@@ -526,6 +526,15 @@ def find_chisme_contacts(query: str) -> List[Dict[str, Any]]:
     ))
     return rows
 
+def find_chisme_contacts_by_leading_words(query: str) -> List[Dict[str, Any]]:
+    # "Jon Roberts shed assembly" -> try "Jon Roberts shed", then "Jon Roberts", then "Jon".
+    words = (query or "").split()[:6]
+    for n in range(len(words) - 1, 0, -1):
+        rows = find_chisme_contacts(" ".join(words[:n]))
+        if rows:
+            return rows
+    return []
+
 def list_crudo_projects(contact_id: Optional[str] = None, include_completed: bool = False) -> List[Dict[str, Any]]:
     if not require_supabase():
         return []
@@ -809,6 +818,24 @@ def create_chisme_contact(name: str) -> Dict[str, Any]:
 async def choose_contact(ctx: commands.Context, bot: commands.Bot, query: str) -> Optional[Dict[str, Any]]:
     matches = find_chisme_contacts(query)
     if not matches:
+        close = await asyncio.to_thread(find_chisme_contacts_by_leading_words, query)
+        if close:
+            lines = [f"I couldn't find a Chisme customer matching `{query}`, but I found:"]
+            for idx, row in enumerate(close, start=1):
+                detail = row.get("phone") or row.get("email") or ""
+                lines.append(f"{idx}. {row.get('name')} {('— ' + detail) if detail else ''}")
+            create_choice = len(close) + 1
+            lines.append(f"{create_choice}. Create `{query}` as a new customer")
+            await ctx.send("\n".join(lines))
+            reply = await ask(ctx, bot, "Reply with the number.")
+            if not reply.isdigit() or not (1 <= int(reply) <= create_choice):
+                await ctx.send("I couldn't match that selection.")
+                return None
+            if int(reply) < create_choice:
+                return close[int(reply) - 1]
+            customer = create_chisme_contact(query)
+            await ctx.send(f"📇 Created Chisme customer card for `{customer.get('name') or query}`.")
+            return customer
         reply = await ask(
             ctx,
             bot,
