@@ -1,5 +1,5 @@
 # ABOUTME: Regression tests for bug #10: lead notes reach the customer card when a lead is linked,
-# ABOUTME: unlinked leads stay in the inbox, and !lead capture is saved to Supabase as it is typed.
+# ABOUTME: unlinked leads stay in the inbox, !lead capture is saved as it is typed, and a close reason that fails to save keeps the lead open (#381).
 import pytest
 
 from .fakes import FakeMessage, FakeOpenAI, get_listener
@@ -360,3 +360,18 @@ async def test_close_reason_retry_after_failed_save_closes_lead(chismebot, chism
     assert row["status"] == "closed"
     assert "Lead closed: Duplicate" in row["raw_notes"]
     assert AUTHOR_ID not in chismebot.lead_processing_sessions
+
+
+async def test_close_reason_on_linked_lead_lands_on_card(chismebot, chisme_bot, ctx, say, db, factories):
+    card = factories.chisme_contact("Chisme Probe Kilo")
+    lead = factories.chisme_lead(raw_notes="roof leak, went cold", status="unprocessed", contact_id=card["id"])
+    await _open_lead_menu(chisme_bot, ctx, say, lead)
+    await say("8")
+
+    await say("1")
+
+    assert _rows(db, "chisme_leads", id=lead["id"])[0]["status"] == "closed"
+    notes = _rows(db, "chisme_notes", contact_id=card["id"])
+    assert [(n["note_type"], n["note_text"]) for n in notes] == [
+        ("lead", "Lead closed: Not responding / went cold"),
+    ]

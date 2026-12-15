@@ -1839,13 +1839,16 @@ def register_chisme(bot: commands.Bot) -> None:
                 if content == "6": processing_session["step"]="close_custom_reason"; await message.channel.send("What is the reason?"); return
                 reason=reason_map.get(content)
                 if not reason: await message.channel.send("Reply with 1, 2, 3, 4, 5, or 6."); return
-                append_lead_note(lead,reason,"Lead closed")
+                if not await record_lead_note_in_session(message.channel, lead, reason, "Lead closed", message.author):
+                    return
                 supabase.table("chisme_leads").update({"status":"closed","next_action":f"Closed: {reason}","callback_date":None,"updated_at":now_iso()}).eq("id",lead["id"]).execute()
                 lead_processing_sessions.pop(message.author.id,None)
                 await message.channel.send(f"🧹 Lead removed from the inbox.\nReason: **{reason}**"); return
 
             if step == "close_custom_reason":
-                reason=content.strip()[:500] or "Other"; append_lead_note(lead,reason,"Lead closed")
+                reason=content.strip()[:500] or "Other"
+                if not await record_lead_note_in_session(message.channel, lead, reason, "Lead closed", message.author):
+                    return
                 supabase.table("chisme_leads").update({"status":"closed","next_action":f"Closed: {reason}"[:500],"callback_date":None,"updated_at":now_iso()}).eq("id",lead["id"]).execute()
                 lead_processing_sessions.pop(message.author.id,None)
                 await message.channel.send(f"🧹 Lead removed from the inbox.\nReason: **{reason}**"); return

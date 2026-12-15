@@ -31,8 +31,9 @@ async def test_chisme_step_failure_replies_and_keeps_session(
     def boom(*args, **kwargs):
         raise RuntimeError("db down")
 
-    real_append = chisme.append_lead_note
-    monkeypatch.setattr(chisme, "append_lead_note", boom)
+    # The close-reason note save has its own retry reply (#381); the lead lookup before it does not.
+    real_get = chisme.get_lead_by_id
+    monkeypatch.setattr(chisme, "get_lead_by_id", boom)
     failing = _message("1")
     await listener(failing)
 
@@ -46,7 +47,7 @@ async def test_chisme_step_failure_replies_and_keeps_session(
     assert f"[LISTENER ERROR ref={ref}]" in capsys.readouterr().err
     assert chisme.lead_processing_sessions[AUTHOR_ID] == before
 
-    monkeypatch.setattr(chisme, "append_lead_note", real_append)
+    monkeypatch.setattr(chisme, "get_lead_by_id", real_get)
     retry = _message("1")
     await listener(retry)
 
