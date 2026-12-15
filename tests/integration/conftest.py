@@ -266,6 +266,19 @@ class Factories:
             "seller_discord_id": seller_discord_id, "asking_price": asking_price,
         })
 
+    def obijuan_quest(self, quest_id, status="open", customer_name="Test Customer",
+                      title="Test quest", **fields):
+        return self._insert("obijuan_quests", {
+            "quest_id": quest_id, "customer_name": customer_name, "title": title,
+            "status": status, **fields,
+        })
+
+    def obijuan_assignment(self, quest_id, worker_id, worker_name, accepted_price=100, **fields):
+        return self._insert("obijuan_quest_assignments", {
+            "quest_id": quest_id, "worker_id": worker_id, "worker_name": worker_name,
+            "accepted_price": accepted_price, **fields,
+        })
+
 
 @pytest.fixture
 def factories(db):
@@ -312,5 +325,13 @@ async def guard_bot(bot_modules):
 async def vuelta_bot(bot_modules):
     bot = fakes.make_bot()
     cog = bot_modules["vueltabot"].VueltaBot(bot)
+    await bot.add_cog(cog)
+    return bot, cog
+
+
+@pytest_asyncio.fixture
+async def obijuan_bot(bot_modules):
+    bot = fakes.make_bot()
+    cog = bot_modules["obijuan"].ObiJuan(bot)
     await bot.add_cog(cog)
     return bot, cog
