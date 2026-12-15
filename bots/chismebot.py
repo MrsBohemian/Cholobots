@@ -86,6 +86,16 @@ def phone_digits(text: Optional[str]) -> Optional[str]:
     return re.sub(r"\D", "", m.group(1)) if m else None
 
 
+def normalize_phone(text: Optional[str]) -> Optional[str]:
+    """Digits only, the way every other Rolodex write stores a phone; None when there are no digits."""
+    return phone_digits(text) or re.sub(r"\D", "", text or "") or None
+
+
+def ilike_literal(text: str) -> str:
+    """Escape LIKE wildcards so a lookup's % and _ match themselves."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def split_lookup_note(raw: Optional[str]) -> Tuple[str, Optional[str]]:
     raw = (raw or "").strip()
     if "|" in raw:
@@ -221,7 +231,7 @@ def find_contacts(lookup: Optional[str], limit: int = 5) -> List[Row]:
     return response_rows(
         supabase.table("chisme_contacts")
         .select("*")
-        .ilike("name", f"%{lookup}%")
+        .ilike("name", f"%{ilike_literal(lookup)}%")
         .limit(limit)
         .execute()
     )
@@ -535,6 +545,9 @@ def parse_fields(raw: str) -> Tuple[str, Dict[str, str]]:
         key = key.strip().lower()
         value = value.strip()
         col = field_map.get(key)
+
+        if col == "phone":
+            value = normalize_phone(value) or ""
 
         if not col or not value:
             continue
@@ -1337,6 +1350,10 @@ def register_chisme(bot: commands.Bot) -> None:
             await ctx.send("Use: `!cset Name | phone: ... | address: ... | email: ...`")
             return
 
+        if set(updates) <= {"updated_at"}:
+            await ctx.send("No update fields found.")
+            return
+
         matches = find_contacts(lookup)
 
         if len(matches) > 1:
@@ -1344,10 +1361,6 @@ def register_chisme(bot: commands.Bot) -> None:
             return
 
         contact = matches[0] if matches else create_contact_stub(lookup, raw)
-
-        if not updates:
-            await ctx.send("No update fields found.")
-            return
 
         supabase.table("chisme_contacts").update(updates).eq("id", contact["id"]).execute()
         ensure_journal(contact["id"])
