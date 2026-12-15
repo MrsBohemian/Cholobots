@@ -172,6 +172,7 @@ member names itself.
 | Tasks | `get_task(project=39, ref=N)`, `update_task(project=39, ref=N, status=, ...)`, `create_task(project=39, story_ref=N, subject=, description=, status=)`, `break_down_story(project=39, story_ref=N, tasks=[...])` |
 | Epic and its stories | `get_epic_overview(project=39, ref=N)` |
 | Link story to epic | `update_story(project=39, ref=N, epic=<epic ref>)` |
+| Create an epic | `create_epic(project=39, subject=, description=)`, then link each story with `update_story(epic=)`. Never pass `story_refs`: the pinned pytaiga-mcp creates one junk story titled with the story ids and links nothing, yet reports `stories_linked` (bug #230) |
 | Create a story | `create_story(project=39, subject=, description=, epic=, tags=, assignee=)` |
 | Search | `search(project=39, query=)` |
 | Backlog listing | `browse_backlog(project=39, status=, epic=, tags=, assignee=)` |

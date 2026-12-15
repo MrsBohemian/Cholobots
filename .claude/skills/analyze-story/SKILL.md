@@ -89,7 +89,7 @@ Stories tagged `design` (#21 to #30 today) ask for an architecture decision, not
 
 1. Read the open epics from [`../shared/taiga-project.md`](../shared/taiga-project.md) § Epics and wiki, and `get_epic_overview(project=39, ref=<epic>)` for any that look relevant (it returns the description and the linked stories). If the story already has an epic, confirm it still fits and skip to 3a.
 2. Determine which epic best fits this story's scope.
-3. Present your recommendation to the user: name the epic and explain why it fits. If no existing epic is a good match, suggest creating one with `create_epic(project=39, subject=..., description=..., story_refs=[<ref>])`.
+3. Present your recommendation to the user: name the epic and explain why it fits. If no existing epic is a good match, suggest creating one with `create_epic(project=39, subject=..., description=...)`. Never pass `story_refs` (bug #230: it creates a junk story and links nothing); step 4 links the story.
 4. Once the user confirms, link the story: `update_story(project=39, ref=<ref>, epic=<epic ref>)`.
 5. Check the epic's dependency diagram (Step 3a).
 
@@ -391,7 +391,7 @@ Then re-fetch with `scripts/taiga-story.sh <ref> 39 --with-tasks` and confirm th
 2. Add `llm-analyzed`.
 3. If the story still represents substantial planning rather than a clean implementation slice, also add:
    - `planning-heavy` when significant design, architecture or open questions remain
-   - `epic-candidate` when it is likely to split into several stories or become an epic. You may create the epic and child stories (`create_epic`, `create_story(..., epic=<ref>)`); tag the umbrella and children with `planning-heavy` / `epic-candidate` so the structure gets reviewed.
+   - `epic-candidate` when it is likely to split into several stories or become an epic. You may create the epic and child stories (`create_epic` without `story_refs`, bug #230; then `create_story(..., epic=<ref>)` for new children and `update_story(project=39, ref=N, epic=<ref>)` for each existing one); tag the umbrella and children with `planning-heavy` / `epic-candidate` so the structure gets reviewed.
 4. Add the merge-side-effect tags the plan names, applying the deciding rule in [`../shared/merge-side-effects.md`](../shared/merge-side-effects.md):
    - `close-tasks-on-merge` iff the story completes through a single PR and no task stays open after merge.
    - `mark-done-on-merge` iff `close-tasks-on-merge` applies and no post-merge validation remains. Until the test Discord server exists (#31), a command-handler change without automated coverage has post-merge validation.
