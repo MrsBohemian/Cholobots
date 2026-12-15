@@ -173,3 +173,26 @@ async def test_receipt_save_in_same_channel_saves_transaction_and_items(
     )
     assert [i["item_name"] for i in items] == ["wire nuts"]
     assert _session_key(bot_modules) not in bot_modules["crudobot"].receipt_parse_sessions
+
+
+async def test_unreadable_receipt_offers_no_save(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    factories.crudo_project(name="Test Receipt Job 51", status="active", tasks_pending=1)
+    crudobot = bot_modules["crudobot"]
+    unreadable = crudobot.clean_receipt_payload({"vendor": VENDOR, "items": []})
+    monkeypatch.setattr(
+        crudobot, "parse_receipt_with_openai", lambda filename, content_type, data: dict(unreadable),
+    )
+    attachment = FakeAttachment("r.pdf", "application/pdf", b"%PDF-1.4 test")
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_A, attachments=[attachment])
+
+    await crudo_bot.get_command("crudoreceipt").callback(ctx, project_query="Test Receipt Job 51")
+
+    assert _session_key(bot_modules) not in crudobot.receipt_parse_sessions
+    assert "SAVE" not in ctx.channel.sent[-1]
+    assert "clearer" in ctx.channel.sent[-1]
+
+    await find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")(_reply(ctx, "save", ctx.channel))
+
+    assert _transactions(db) == []

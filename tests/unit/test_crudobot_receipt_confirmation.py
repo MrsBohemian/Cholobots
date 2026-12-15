@@ -1,4 +1,4 @@
-# ABOUTME: Pins which replies confirm or discard a pending Crudobot receipt preview, and when the preview expires.
+# ABOUTME: Pins which replies confirm or discard a pending Crudobot receipt preview, when it expires, and when a parse is too empty to preview.
 # ABOUTME: Pure helpers only, through the unit `crudobot` fixture; fixed aware datetimes, no wall clock.
 from datetime import date, datetime, timedelta, timezone
 
@@ -81,3 +81,17 @@ def test_undated_preview_names_the_date_save_will_use(crudobot, parsed):
 
     assert "2031-01-15" in line and "no date" in line
     assert "unknown" not in line
+
+
+def test_receipt_with_no_items_and_zero_total_is_unreadable(crudobot):
+    parsed = crudobot.clean_receipt_payload({"vendor": None, "items": [], "total": 0})
+
+    assert not crudobot.receipt_has_usable_data(parsed)
+
+
+@pytest.mark.parametrize("parsed", [
+    {"items": [], "total": 12.5},
+    {"items": [{"description": "wire nuts", "quantity": 1, "line_total": 0}], "total": 0},
+])
+def test_receipt_with_items_or_a_total_is_usable(crudobot, parsed):
+    assert crudobot.receipt_has_usable_data(crudobot.clean_receipt_payload(parsed))
