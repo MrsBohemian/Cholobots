@@ -5,7 +5,7 @@ import json
 import os
 import random
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, TypedDict, TypeVar
 from urllib import request
@@ -341,13 +341,21 @@ def parse_receipt_with_openai(filename: str, content_type: str, file_bytes: byte
     return clean_receipt_payload(json.loads(raw))
 
 
-def format_receipt_preview(project: Dict[str, Any], customer_name: str, parsed: Dict[str, Any], filename: str) -> str:
+def receipt_date_line(parsed: Dict[str, Any], today: date) -> str:
+    """Names the date save_crudo_receipt will store: the receipt's own, else the local day."""
+    if parsed.get("transaction_date"):
+        return f"Date: {parsed['transaction_date']}"
+    return f"Date: {today.isoformat()} (today, no date found on the receipt)"
+
+
+def format_receipt_preview(project: Dict[str, Any], customer_name: str, parsed: Dict[str, Any], filename: str,
+                           today: date) -> str:
     lines = [
         "🧾 **CRUDOBOT RECEIPT PREVIEW**",
         f"Project: **{customer_name} — {project.get('project_name')}**",
         f"File: `{filename}`",
         f"Vendor: **{parsed.get('vendor')}**",
-        f"Date: {parsed.get('transaction_date') or 'unknown'}",
+        receipt_date_line(parsed, today),
         f"Receipt/order: {parsed.get('receipt_number') or 'unknown'}",
         f"Type: **{str(parsed.get('transaction_type', 'purchase')).upper()}**",
         "",
@@ -1874,7 +1882,7 @@ def register_crudo(bot: commands.Bot) -> None:
             "sha256": hashlib.sha256(file_bytes).hexdigest(),
             "created_at": now,
         }
-        preview = format_receipt_preview(project, customer_name, parsed, attachment.filename)
+        preview = format_receipt_preview(project, customer_name, parsed, attachment.filename, local_today())
         for start in range(0, len(preview), 1900):
             await ctx.send(preview[start:start + 1900])
 
