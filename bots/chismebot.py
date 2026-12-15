@@ -378,15 +378,18 @@ def insert_contact_note(contact_id: Any, note: str, created_by: Optional[str] = 
     return insert_journal_note(journal, contact_id, note, created_by, note_type) if journal else None
 
 
-def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_type: str = "chisme",
-             source: Optional[Tuple[str, str]] = None) -> Optional[Row]:
-    """Journal the note and refresh the card; source (lead id, copy key) marks a copy of a lead's note."""
+def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_type: str = "chisme") -> Optional[Row]:
     journal = ensure_journal(contact["id"])
     if not journal:
         return None
 
-    row = insert_journal_note(journal, contact["id"], note, created_by, note_type, source)
+    row = insert_journal_note(journal, contact["id"], note, created_by, note_type)
+    refresh_card_from_note(contact, note)
+    return row
 
+
+def refresh_card_from_note(contact: Row, note: str) -> None:
+    """Fold a new note into the card: summary, last contact and outcome, follow-up date, missing phone."""
     summary = synthesize_summary(contact, note)
     followup = extract_followup_date(note)
 
@@ -406,7 +409,6 @@ def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_typ
         updates["next_contact_date"] = followup
 
     supabase.table("chisme_contacts").update(updates).eq("id", contact["id"]).execute()
-    return row
 
 
 # ------------------------------------------------------------
@@ -807,15 +809,25 @@ def copy_lead_note_to_card(contact: Row, lead_id: str, key: str, text: str, crea
     """Put one lead note on the card once: a copy already stored under this lead and key is not added again.
 
     The key lives in the database, so a retry after a failed later write, or after a restart, finds the copy.
+    The card refresh runs on every call, so a retry also finishes one that failed after the copy landed.
     """
     already = response_rows(
         supabase.table("chisme_notes").select("id")
         .eq("contact_id", contact["id"]).eq("source_lead_id", lead_id).eq("source_key", key).limit(1).execute()
     )
-    if already:
-        return
-    if not add_note(contact, text, created_by=created_by, note_type="lead", source=(lead_id, key)):
-        raise RuntimeError(f"could not copy the lead note to contact {contact['id']}")
+    if not already:
+        journal = ensure_journal(contact["id"])
+        if not journal:
+            raise RuntimeError(f"could not open the journal of contact {contact['id']}")
+        try:
+            saved = insert_journal_note(journal, contact["id"], text, created_by, "lead", (lead_id, key))
+        except APIError as exc:
+            if exc.code != "23505":
+                raise
+            saved = True  # a concurrent caller stored this copy first (chisme_notes_lead_copy_key)
+        if not saved:
+            raise RuntimeError(f"could not copy the lead note to contact {contact['id']}")
+    refresh_card_from_note(contact, text)
 
 
 def link_lead_to_contact(lead: Row, contact: Row, created_by: Optional[str] = None) -> Row:

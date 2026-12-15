@@ -225,7 +225,7 @@ async def test_failed_card_copy_leaves_lead_unlinked_and_retryable(chismebot, db
     card = factories.chisme_contact("Chisme Probe Hotel")
     lead = factories.chisme_lead(raw_notes="porch rail", status="unprocessed")
     with monkeypatch.context() as broken:
-        broken.setattr(chismebot, "add_note", lambda *a, **k: None)
+        broken.setattr(chismebot, "insert_journal_note", lambda *a, **k: None)
         with pytest.raises(RuntimeError):
             chismebot.link_lead_to_contact(lead, card)
 
@@ -250,7 +250,7 @@ async def test_failed_note_save_keeps_processing_step(chismebot, chisme_bot, ctx
     lead = factories.chisme_lead(raw_notes="gate latch", status="unprocessed", contact_id=card["id"])
     await _open_lead_menu(chisme_bot, ctx, say, lead)
     await say("1")
-    monkeypatch.setattr(chismebot, "add_note", lambda *a, **k: None)
+    monkeypatch.setattr(chismebot, "insert_journal_note", lambda *a, **k: None)
 
     reply = await say("Called, booked Tuesday")
 
@@ -355,7 +355,7 @@ async def test_note_retry_after_card_update_failed_does_not_duplicate_card_note(
     with monkeypatch.context() as broken:
         def boom():
             raise RuntimeError("timeout")
-        broken.setattr(chismebot, "now_iso", boom)  # the note lands, then add_note's contact update fails
+        broken.setattr(chismebot, "now_iso", boom)  # the note lands, then the card update fails
         with pytest.raises(RuntimeError):
             chismebot.record_lead_note(lead, "quoted", "Contact outcome")
 
@@ -363,6 +363,28 @@ async def test_note_retry_after_card_update_failed_does_not_duplicate_card_note(
 
     assert len(_rows(db, "chisme_notes", contact_id=card["id"], note_type="lead")) == 1
     assert "quoted" in _rows(db, "chisme_leads", id=lead["id"])[0]["raw_notes"]
+    assert _rows(db, "chisme_contacts", id=card["id"])[0]["last_outcome"] == "Contact outcome: quoted"
+
+
+async def test_copy_stored_by_a_concurrent_caller_counts_as_saved(chismebot, db, factories, monkeypatch):
+    card = factories.chisme_contact("Chisme Probe Romeo")
+    lead = factories.chisme_lead(raw_notes="awning", status="unprocessed")
+    text = "Lead notes:\nawning"
+    real = chismebot.ensure_journal
+
+    def racing_ensure_journal(contact_id):
+        journal = real(contact_id)
+        # Another flow stores the same copy between this caller's lookup and its insert.
+        chismebot.insert_journal_note(journal, contact_id, text, "other", "lead",
+                                      (lead["id"], chismebot.lead_copy_key("link", text)))
+        return journal
+
+    monkeypatch.setattr(chismebot, "ensure_journal", racing_ensure_journal)
+
+    chismebot.link_lead_to_contact(lead, card)
+
+    assert len(_rows(db, "chisme_notes", contact_id=card["id"])) == 1
+    assert _rows(db, "chisme_leads", id=lead["id"])[0]["contact_id"] == card["id"]
 
 
 async def test_same_note_sent_again_after_it_saved_is_added_again(chismebot, db, factories):
