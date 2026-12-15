@@ -65,7 +65,7 @@ async def test_hotlist_view_leaves_a_fridge_card_unchanged(chismebot, chisme_bot
     assert stored["hotlist_temperature"] == 30
     assert stored["status"] == "closed"
     assert stored["updated_at"] == contact["updated_at"]
-    assert "30°" in ctx.sent_text()
+    assert "30°" in ctx.sent_text
 
 
 async def test_cactive_sets_temperature_to_100(chismebot, chisme_bot, ctx, db, factories, empty_oven):
@@ -88,7 +88,7 @@ async def test_cactive_refuses_a_burner_another_customer_holds(chismebot, chisme
 
     assert _oven(db) == [{"contact_id": holder["id"], "burner_position": 2}]
     assert _contact(db, contact["id"])["hotlist_temperature"] == 60
-    assert "Holder Probe" in ctx.sent_text()
+    assert "Holder Probe" in ctx.sent_text
 
 
 async def test_cactive_refuses_when_all_burners_are_taken(chismebot, chisme_bot, ctx, db, factories, empty_oven):
@@ -99,7 +99,7 @@ async def test_cactive_refuses_when_all_burners_are_taken(chismebot, chisme_bot,
 
     assert contact["id"] not in {r["contact_id"] for r in _oven(db)}
     assert _contact(db, contact["id"])["hotlist_temperature"] == 60
-    assert "!cremove" in ctx.sent_text()
+    assert "!cremove" in ctx.sent_text
 
 
 async def test_cactive_on_a_customer_already_in_the_oven_keeps_their_burner(
@@ -136,7 +136,7 @@ async def test_cremove_refuses_a_customer_not_in_the_oven(chismebot, chisme_bot,
     await chisme_bot.get_command("cremove").callback(ctx, lookup="Stovetop Probe")
 
     assert AUTHOR_ID not in chismebot.cremove_sessions
-    assert "not in the Oven" in ctx.sent_text()
+    assert "not in the Oven" in ctx.sent_text
 
 
 async def test_stovetop_temperature_100_moves_the_customer_to_the_oven(

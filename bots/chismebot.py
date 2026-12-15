@@ -477,13 +477,32 @@ def get_active() -> List[Row]:
     )
 
 
-def next_available_burner() -> int:
+OVEN_BURNERS = (1, 2, 3, 4)
+OVEN_FULL_REPLY = (
+    "🔥 El Oven está lleno: all 4 burners are taken.\n"
+    "Take a project out first with `!cremove Name`, then try again."
+)
+
+
+def next_available_burner(contact_id: Any = None) -> Optional[int]:
+    """The contact's own burner if it is already in the Oven, else the first free one, else None."""
     rows = get_active()
+    for r in rows:
+        if contact_id is not None and r.get("contact_id") == contact_id and r.get("burner_position") in OVEN_BURNERS:
+            return r.get("burner_position")
     used = {r.get("burner_position") for r in rows}
-    for burner in [1, 2, 3, 4]:
+    for burner in OVEN_BURNERS:
         if burner not in used:
             return burner
-    return 4
+    return None
+
+
+def burner_holder(burner: int, contact_id: Any = None) -> Optional[Row]:
+    """The Oven row of another contact on this burner, if any."""
+    for r in get_active():
+        if r.get("burner_position") == burner and r.get("contact_id") != contact_id:
+            return r
+    return None
 
 
 def set_active(contact: Row, reason: Optional[str] = None, burner_position: int = 4, owner: str = "Daniel") -> None:
@@ -606,15 +625,18 @@ async def advance_hotlist_customer(ctx: commands.Context, lookup: str, step: str
 
     stage = HOTLIST_STAGES[step]
 
-    add_note(
-        contact,
-        stage["journal"],
-        created_by=str(ctx.author),
-        note_type="hotlist_progress",
-    )
-
     if step == "approved":
-        burner = next_available_burner()
+        burner = next_available_burner(contact["id"])
+        if burner is None:
+            await ctx.send(OVEN_FULL_REPLY)
+            return
+
+        add_note(
+            contact,
+            stage["journal"],
+            created_by=str(ctx.author),
+            note_type="hotlist_progress",
+        )
 
         supabase.table("chisme_contacts").update({
             "hotlist_temperature": 100,
@@ -638,6 +660,13 @@ async def advance_hotlist_customer(ctx: commands.Context, lookup: str, step: str
             f"Stage: {stage['stage']}"
         )
         return
+
+    add_note(
+        contact,
+        stage["journal"],
+        created_by=str(ctx.author),
+        note_type="hotlist_progress",
+    )
 
     supabase.table("chisme_contacts").update({
         "hotlist_temperature": stage["temp"],
@@ -1385,7 +1414,7 @@ def register_chisme(bot: commands.Bot) -> None:
 
         parts = [p.strip() for p in raw.split("|") if p.strip()]
         lookup = parts[0]
-        burner = 4
+        burner = None
         reason = "Project in oven"
 
         for p in parts[1:]:
@@ -1405,7 +1434,30 @@ def register_chisme(bot: commands.Bot) -> None:
             await send_long(ctx, format_match_list(matches))
             return
 
+        contact_id = matches[0]["id"] if matches else None
+        if burner is None:
+            burner = next_available_burner(contact_id)
+            if burner is None:
+                await ctx.send(OVEN_FULL_REPLY)
+                return
+        else:
+            holder = burner_holder(burner, contact_id)
+            if holder:
+                holder_name = (holder.get("chisme_contacts") or {}).get("name") or "another customer"
+                await ctx.send(
+                    f"🔥 Burner {burner} is taken by **{holder_name}**.\n"
+                    "Pick another burner, or leave it out and I'll use a free one."
+                )
+                return
+
         contact = matches[0] if matches else create_contact_stub(lookup, reason)
+        supabase.table("chisme_contacts").update({
+            "hotlist_temperature": 100,
+            "status": "active_project",
+            "pipeline_stage": "Active Project",
+            "next_action": "Active project in oven",
+            "updated_at": now_iso(),
+        }).eq("id", contact["id"]).execute()
         set_active(contact, reason=reason, burner_position=burner)
         ensure_journal(contact["id"])
 
@@ -1562,18 +1614,6 @@ def register_chisme(bot: commands.Bot) -> None:
             return
 
         c = matches[0]
-
-        if int(c.get("hotlist_temperature") or 0) <= 50:
-            supabase.table("chisme_contacts").update({
-                "hotlist_temperature": 51,
-                "status": "lead",
-                "pipeline_stage": c.get("pipeline_stage") or "New Lead",
-                "next_action": c.get("next_action") or "Contact customer / schedule site visit",
-                "updated_at": now_iso(),
-            }).eq("id", c["id"]).execute()
-        
-            c["hotlist_temperature"] = 51
-            
         journal, notes = get_journal(c["id"])
 
         temp = c.get("hotlist_temperature") or 50
@@ -1627,6 +1667,17 @@ def register_chisme(bot: commands.Bot) -> None:
             return
 
         contact = matches[0]
+
+        in_oven = response_rows(
+            supabase.table("chisme_active")
+            .select("id")
+            .eq("contact_id", contact["id"])
+            .limit(1)
+            .execute()
+        )
+        if not in_oven:
+            await ctx.send(f"**{contact.get('name')}** is not in the Oven. Nothing to take out.")
+            return
 
         cremove_sessions[ctx.author.id] = {
             "contact": contact,
@@ -2124,7 +2175,10 @@ def register_chisme(bot: commands.Bot) -> None:
                     return
 
                 if content == "6":
-                    burner = next_available_burner()
+                    burner = next_available_burner(contact["id"])
+                    if burner is None:
+                        await message.channel.send(OVEN_FULL_REPLY)
+                        return
                     supabase.table("chisme_contacts").update({
                         "hotlist_temperature": 100,
                         "status": "active_project",
@@ -2275,7 +2329,10 @@ def register_chisme(bot: commands.Bot) -> None:
                         "pipeline_stage": "Active Project",
                         "next_action": "Active project in oven",
                     })
-                    burner = next_available_burner()
+                    burner = next_available_burner(contact["id"])
+                    if burner is None:
+                        await message.channel.send(OVEN_FULL_REPLY)
+                        return
                     set_active(
                         contact,
                         reason="Temperature changed to 100° from Chisme workspace.",
@@ -2396,7 +2453,7 @@ def register_chisme(bot: commands.Bot) -> None:
                     stovetop_session["step"] = "temperature"
                     await message.channel.send(
                         f"What temperature should **{contact.get('name')}** be?\n"
-                        "Enter a number from 0 to 99."
+                        "Enter a whole number from 0 to 100."
                     )
                     return
 
@@ -2420,7 +2477,10 @@ def register_chisme(bot: commands.Bot) -> None:
                     return
 
                 if content == "6":
-                    burner = next_available_burner()
+                    burner = next_available_burner(contact["id"])
+                    if burner is None:
+                        await message.channel.send(OVEN_FULL_REPLY)
+                        return
                     supabase.table("chisme_contacts").update({
                         "hotlist_temperature": 100,
                         "status": "active_project",
@@ -2580,17 +2640,41 @@ def register_chisme(bot: commands.Bot) -> None:
                 try:
                     new_temp = int(content)
                 except ValueError:
-                    await message.channel.send("Enter a whole number from 0 to 99.")
+                    await message.channel.send("Enter a whole number from 0 to 100.")
                     return
 
-                if new_temp < 0 or new_temp > 99:
-                    await message.channel.send("Enter a number from 0 to 99.")
+                if new_temp < 0 or new_temp > 100:
+                    await message.channel.send("Enter a number from 0 to 100.")
                     return
 
-                supabase.table("chisme_contacts").update({
+                updates = {
                     "hotlist_temperature": new_temp,
                     "updated_at": now_iso(),
-                }).eq("id", contact["id"]).execute()
+                }
+
+                if new_temp >= 100:
+                    burner = next_available_burner(contact["id"])
+                    if burner is None:
+                        await message.channel.send(OVEN_FULL_REPLY)
+                        return
+                    updates.update({
+                        "status": "active_project",
+                        "pipeline_stage": "Active Project",
+                        "next_action": "Active project in oven",
+                    })
+                    set_active(
+                        contact,
+                        reason="Temperature changed to 100° from interactive Stovetop.",
+                        burner_position=burner,
+                        owner="Daniel",
+                    )
+                    destination = "Oven"
+                elif new_temp >= 51:
+                    destination = "Stovetop"
+                else:
+                    destination = "Fridge"
+
+                supabase.table("chisme_contacts").update(updates).eq("id", contact["id"]).execute()
                 add_note(
                     contact,
                     f"Temperature changed to {new_temp}°.",
@@ -2599,7 +2683,6 @@ def register_chisme(bot: commands.Bot) -> None:
                 )
                 stovetop_sessions.pop(message.author.id, None)
 
-                destination = "Stovetop" if new_temp >= 51 else "Fridge"
                 await message.channel.send(
                     f"🌡 **{contact.get('name')}** is now {new_temp}° — {destination}."
                 )
