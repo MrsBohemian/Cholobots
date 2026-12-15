@@ -31,3 +31,18 @@ def test_parse_followup_date_reads_iso_and_us_dates(crudobot, raw):
 @pytest.mark.parametrize("raw", ["next friday", "2031-02-30", "2031-13-01", "", "skip"])
 def test_parse_followup_date_rejects_bad_dates(crudobot, raw):
     assert crudobot.parse_followup_date(raw) is None
+
+
+@pytest.mark.parametrize("collected, invoice, expected", [
+    (None, None, "payment_pending"),
+    (400, None, "payment_pending"),
+    (None, 1000, "payment_pending"),
+    (400, 1000, "payment_pending"),
+    (999.99, 1000, "payment_pending"),
+    (1000, 1000, "paid"),
+    (1200, 1000, "paid"),
+    ("1000.00", "1000", "paid"),
+])
+def test_closeout_payment_status_is_paid_only_once_the_invoice_is_covered(crudobot, collected, invoice, expected):
+    # Bug #373: a deposit must not mark the job paid.
+    assert crudobot.closeout_payment_status(collected, invoice) == expected

@@ -133,7 +133,7 @@ async def test_closeout_payment_reasks_on_unreadable_amount(crudo_bot, make_ctx,
 
     unused, ctx = await _run_crudoclose(
         crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
-        ["done", "3", "1,25o", "1250", "7"],
+        ["done", "2", "1250", "3", "1,25o", "1250", "7"],
     )
 
     assert unused == []
@@ -141,6 +141,54 @@ async def test_closeout_payment_reasks_on_unreadable_amount(crudo_bot, make_ctx,
     row = _project_row(db, project)
     assert float(row["amount_collected"]) == 1250
     assert row["closeout_status"] == "paid"
+
+
+async def test_closeout_partial_payment_stays_pending(crudo_bot, make_ctx, script_replies, factories, db):
+    project = _finished_project(factories)
+
+    unused, ctx = await _run_crudoclose(
+        crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
+        ["done", "2", "1000", "3", "400", "7"],
+    )
+
+    assert unused == []
+    row = _project_row(db, project)
+    assert float(row["amount_collected"]) == 400
+    assert row["closeout_status"] == "payment_pending"
+    assert row["paid_at"] is None
+    assert "$600.00 still owed" in ctx.sent_text
+
+
+async def test_closeout_payments_add_up_to_paid(crudo_bot, make_ctx, script_replies, factories, db):
+    project = _finished_project(factories)
+
+    unused, ctx = await _run_crudoclose(
+        crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
+        ["done", "2", "1000", "3", "400", "3", "600", "7"],
+    )
+
+    assert unused == []
+    row = _project_row(db, project)
+    assert float(row["amount_collected"]) == 1000
+    assert row["closeout_status"] == "paid"
+    assert row["paid_at"] is not None
+
+
+async def test_closeout_payment_before_invoice_is_paid_once_invoice_is_covered(
+    crudo_bot, make_ctx, script_replies, factories, db,
+):
+    project = _finished_project(factories)
+
+    unused, ctx = await _run_crudoclose(
+        crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
+        ["done", "3", "1250", "2", "1250", "7"],
+    )
+
+    assert unused == []
+    row = _project_row(db, project)
+    assert float(row["amount_collected"]) == 1250
+    assert row["closeout_status"] == "paid"
+    assert row["paid_at"] is not None
 
 
 async def test_closeout_payment_gives_up_after_three_bad_amounts(crudo_bot, make_ctx, script_replies, factories, db):
