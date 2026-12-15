@@ -185,9 +185,40 @@ async def test_in_progress_capture_is_hidden_from_the_inbox(chismebot, chisme_bo
 
     assert [r for r in chismebot.get_unprocessed_leads() if r["raw_notes"] == "still typing probe"] == []
 
-    chismebot.lead_sessions.clear()  # a restart: the orphaned capture becomes processable
 
-    assert [r["raw_notes"] for r in chismebot.get_unprocessed_leads() if r["raw_notes"] == "still typing probe"]
+async def test_in_progress_capture_stays_hidden_after_a_restart(chismebot, chisme_bot, ctx, db):
+    # Bug #382: the capture's ownership lives on the row, so another process (or this one after a restart,
+    # which loses lead_sessions) still sees that somebody is typing it.
+    await chisme_bot.get_command("lead").callback(ctx, raw="restart probe")
+    chismebot.lead_sessions.clear()
+
+    assert [r for r in chismebot.get_unprocessed_leads() if r["raw_notes"] == "restart probe"] == []
+
+
+async def test_finished_capture_is_offered_in_the_inbox(chismebot, chisme_bot, ctx, say, db):
+    await chisme_bot.get_command("lead").callback(ctx, raw="finished probe")
+    await say("done")
+
+    rows = _rows(db, "chisme_leads", captured_by="tester")
+    assert rows[0]["capture_open_until"] is None
+    assert [r["raw_notes"] for r in chismebot.get_unprocessed_leads() if r["raw_notes"] == "finished probe"]
+
+
+async def test_capture_open_elsewhere_cannot_be_picked_from_the_inbox(chismebot, chisme_bot, ctx, say, db, factories):
+    lead = factories.chisme_lead(raw_notes="race probe", status="unprocessed")
+    await chisme_bot.get_command("leads").callback(ctx)
+    # Another process starts typing into the same lead after the inbox was listed.
+    db.table("chisme_leads").update({"capture_open_until": "2999-01-01T00:00:00+00:00"}).eq("id", lead["id"]).execute()
+    position = next(
+        line.split("**")[1].rstrip(".")
+        for line in str(ctx.channel.sent[-1]).splitlines()
+        if line.startswith("**") and "race probe" in line
+    )
+
+    reply = await say(position)
+
+    assert "still being captured" in reply
+    assert AUTHOR_ID not in chismebot.lead_processing_sessions
 
 
 async def test_failed_card_copy_leaves_lead_unlinked_and_retryable(chismebot, db, factories, monkeypatch):
@@ -243,7 +274,9 @@ async def test_failed_capture_save_blocks_switching_commands(chismebot, chisme_b
 
 async def test_idle_capture_is_offered_for_processing_again(chismebot, chisme_bot, ctx, db):
     await chisme_bot.get_command("lead").callback(ctx, raw="walked away probe")
-    chismebot.lead_sessions[AUTHOR_ID]["touched_at"] -= chismebot.CAPTURE_IDLE_SECONDS + 1
+    lead_id = chismebot.lead_sessions[AUTHOR_ID]["lead_id"]
+    # The owner went quiet for longer than CAPTURE_IDLE_SECONDS: the capture's hold on the row has run out.
+    db.table("chisme_leads").update({"capture_open_until": "2000-01-01T00:00:00+00:00"}).eq("id", lead_id).execute()
 
     assert [r for r in chismebot.get_unprocessed_leads() if r["raw_notes"] == "walked away probe"]
 
