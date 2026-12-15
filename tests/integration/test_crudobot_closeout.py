@@ -521,3 +521,25 @@ async def test_closeout_invoice_from_stale_snapshot_sees_the_newer_payment(crudo
     assert float(row["invoice_amount"]) == 1250
     assert row["closeout_status"] == "paid"
     assert row["paid_at"] is not None
+
+
+async def test_closeout_payment_error_says_it_may_be_saved(
+    crudo_bot, make_ctx, script_replies, factories, db, monkeypatch,
+):
+    from bots import crudobot
+
+    _finished_project(factories)
+
+    def landed_then_failed(project, amount):
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(crudobot, "save_payment", landed_then_failed)
+
+    unused, ctx = await _run_crudoclose(
+        crudo_bot, make_ctx, script_replies, "Test Deck Rail 51",
+        ["done", "3", "400", "7"],
+    )
+
+    assert unused == []
+    assert "It may already be saved" in ctx.sent_text
+    assert "check **Collected**" in ctx.sent_text

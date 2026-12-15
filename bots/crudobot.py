@@ -1278,7 +1278,11 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
             try:
                 saved = await asyncio.to_thread(save_payment, project, amount)
             except Exception as exc:
-                await ctx.send(f"Could not save the payment: `{type(exc).__name__}: {exc}`")
+                # The update may have landed before the error; the snapshot the menu shows next has the real total.
+                await ctx.send(
+                    f"Could not confirm the payment: `{type(exc).__name__}: {exc}`. "
+                    "It may already be saved: check **Collected** in the summary below before you record it again."
+                )
                 continue
             total = money(saved.get("amount_collected"))
             invoice = saved.get("invoice_amount")
