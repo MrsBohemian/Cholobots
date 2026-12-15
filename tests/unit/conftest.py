@@ -1,5 +1,6 @@
 # ABOUTME: Unit fixtures for importing a bot module with no network: dummy env, no .env, a stub Supabase client.
-# ABOUTME: Bot modules imported here are dropped from sys.modules afterwards so the stub never leaks into later tests.
+# ABOUTME: Project modules are imported fresh and dropped afterwards, so neither the stub nor an earlier suite's copies leak.
+import contextlib
 import importlib
 import sys
 import urllib.request
@@ -31,6 +32,23 @@ def _is_project_module(name):
     return any(name == pkg or name.startswith(pkg + ".") for pkg in PROJECT_PACKAGES)
 
 
+@contextlib.contextmanager
+def _fresh_project_modules():
+    """Imports run against no cached project module; afterwards the new ones go and the cached ones come back.
+
+    tests/integration imports config and the bots under its own env, so a cached copy would ignore this test's env.
+    """
+    cached = {name: module for name, module in sys.modules.items() if _is_project_module(name)}
+    for name in cached:
+        del sys.modules[name]
+    try:
+        yield
+    finally:
+        for name in [name for name in sys.modules if _is_project_module(name)]:
+            del sys.modules[name]
+        sys.modules.update(cached)
+
+
 def _import_bot(monkeypatch, module_name):
     """Imports a bot module under a dummy env with no .env, a stub Supabase client and no network."""
     import dotenv
@@ -44,13 +62,10 @@ def _import_bot(monkeypatch, module_name):
     monkeypatch.setattr(supabase, "create_client", lambda *a, **k: _NoSupabase())
     monkeypatch.setattr(urllib.request, "urlopen", _no_network)
 
-    before = set(sys.modules)
-    module = importlib.import_module(module_name)
-    monkeypatch.setattr(module, "supabase", _NoSupabase())
-    yield module
-    for name in set(sys.modules) - before:
-        if _is_project_module(name):
-            del sys.modules[name]
+    with _fresh_project_modules():
+        module = importlib.import_module(module_name)
+        monkeypatch.setattr(module, "supabase", _NoSupabase())
+        yield module
 
 
 @pytest.fixture
@@ -82,15 +97,11 @@ def config_module(monkeypatch):
     monkeypatch.setenv("DISCORD_TOKEN", "unit-dummy")
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)
 
-    before = set(sys.modules)
-
     def load():
         return importlib.import_module("config")
 
-    yield load
-    for name in set(sys.modules) - before:
-        if _is_project_module(name):
-            del sys.modules[name]
+    with _fresh_project_modules():
+        yield load
 
 
 @pytest.fixture
