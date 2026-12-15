@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, TypedDict, TypeVar
 from urllib import request
+from urllib.parse import urlparse
 
 import discord
 from discord.ext import commands
@@ -284,6 +285,16 @@ def clean_receipt_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return payload
 
 
+# OpenRouter's default PDF handling can read nothing from a scan or screenshot saved as PDF (bug #304);
+# its mistral-ocr engine reads both those and PDFs with a text layer, whatever the model.
+OPENROUTER_PDF_PLUGINS = [{"id": "file-parser", "pdf": {"engine": "mistral-ocr"}}]
+
+
+def uses_openrouter(base_url: Optional[str]) -> bool:
+    host = urlparse(base_url or "").hostname or ""
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
 def parse_receipt_with_openai(filename: str, content_type: str, file_bytes: bytes) -> Dict[str, Any]:
     prompt = (
         "Extract this contractor purchase or return receipt into the required schema. Capture every "
@@ -311,10 +322,15 @@ def parse_receipt_with_openai(filename: str, content_type: str, file_bytes: byte
         "strict": True,
         "schema": RECEIPT_JSON_SCHEMA,
     }}
+    # OpenAI rejects an unknown `plugins` field, so it is sent only to OpenRouter.
+    extra: Dict[str, Any] = {}
+    if content_type == "application/pdf" and uses_openrouter(AI_SETTINGS.base_url):
+        extra["extra_body"] = {"plugins": OPENROUTER_PDF_PLUGINS}
     completion = client.chat.completions.create(
         model=AI_SETTINGS.receipt_model,
         messages=[receipt_message],
         response_format=receipt_format,
+        **extra,
     )
     message = completion.choices[0].message if completion.choices else None
     if message is not None and message.refusal:
