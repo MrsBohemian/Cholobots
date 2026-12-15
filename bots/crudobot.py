@@ -1067,32 +1067,42 @@ def mark_project_ready_for_closeout(project_id: str):
     )
 
 
-def save_invoice_sent(project_id: str, invoice_amount: float):
+def closeout_payment_status(amount_collected: Any, invoice_amount: Any) -> str:
+    """`paid` only once an invoice is recorded and the money collected covers it; else `payment_pending`."""
+    if amount_collected is None or invoice_amount is None:
+        return "payment_pending"
+    return "paid" if money(amount_collected) >= money(invoice_amount) else "payment_pending"
+
+
+def _payment_fields(amount_collected: Any, invoice_amount: Any, paid_at: Any) -> Dict[str, Any]:
+    status = closeout_payment_status(amount_collected, invoice_amount)
+    if status == "paid":
+        return {"closeout_status": status, "paid_at": paid_at or now_iso()}
+    return {"closeout_status": status, "paid_at": None}
+
+
+def save_invoice_sent(project: Dict[str, Any], invoice_amount: float):
+    payload: Dict[str, Any] = {
+        "invoice_amount": float(invoice_amount),
+        "invoice_sent_at": now_iso(),
+        "updated_at": now_iso(),
+    }
+    payload.update(_payment_fields(project.get("amount_collected"), invoice_amount, project.get("paid_at")))
     return (
         supabase.table("crudo_projects")
-        .update({
-            "invoice_amount": float(invoice_amount),
-            "invoice_sent_at": now_iso(),
-            "closeout_status": "payment_pending",
-            "updated_at": now_iso(),
-        })
-        .eq("id", project_id)
+        .update(payload)
+        .eq("id", project["id"])
         .execute()
     )
 
 
-def save_payment(project_id: str, amount_collected: float):
-    return (
-        supabase.table("crudo_projects")
-        .update({
-            "amount_collected": float(amount_collected),
-            "paid_at": now_iso(),
-            "closeout_status": "paid",
-            "updated_at": now_iso(),
-        })
-        .eq("id", project_id)
-        .execute()
-    )
+def save_payment(project: Dict[str, Any], amount: float) -> float:
+    """Adds one payment to what was already collected and returns the new running total (bug #373)."""
+    total = round(money(project.get("amount_collected") or 0) + float(amount), 2)
+    payload: Dict[str, Any] = {"amount_collected": total, "updated_at": now_iso()}
+    payload.update(_payment_fields(total, project.get("invoice_amount"), project.get("paid_at")))
+    supabase.table("crudo_projects").update(payload).eq("id", project["id"]).execute()
+    return total
 
 
 def save_customer_followup(project: Dict[str, Any], notes: str) -> None:
@@ -1220,7 +1230,7 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 await ctx.send("No invoice saved.")
                 continue
             try:
-                save_invoice_sent(project["id"], amount)
+                save_invoice_sent(project, amount)
             except Exception as exc:
                 await ctx.send(f"Could not save the invoice: `{type(exc).__name__}: {exc}`")
                 continue
@@ -1229,7 +1239,8 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
         elif choice == "3":
             amount = await ask_until_valid(
                 ctx, bot,
-                "How much has been collected on this project? Reply with the amount, or `back` for the menu.",
+                "How much came in with this payment? It adds to what was already collected. "
+                "Reply with the amount, or `back` for the menu.",
                 parse_money_input,
                 MONEY_RETRY_HINT,
             )
@@ -1237,11 +1248,18 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 await ctx.send("No payment saved.")
                 continue
             try:
-                save_payment(project["id"], amount)
+                total = save_payment(project, amount)
             except Exception as exc:
                 await ctx.send(f"Could not save the payment: `{type(exc).__name__}: {exc}`")
                 continue
-            await ctx.send(f"💵 Payment recorded: ${amount:,.2f}.")
+            invoice = project.get("invoice_amount")
+            if invoice is None:
+                balance = "No invoice recorded yet, so it stays payment pending."
+            elif total >= money(invoice):
+                balance = f"Invoice of ${money(invoice):,.2f} is covered: job marked paid."
+            else:
+                balance = f"${money(invoice) - total:,.2f} still owed on the ${money(invoice):,.2f} invoice."
+            await ctx.send(f"💵 Payment recorded: ${amount:,.2f}. Collected so far: ${total:,.2f}. {balance}")
 
         elif choice == "4":
             notes = await ask(ctx, bot, "What happened in the customer follow-up?")
