@@ -833,7 +833,7 @@ async def choose_contact(ctx: commands.Context, bot: commands.Bot, query: str) -
                 return None
             if int(reply) < create_choice:
                 return close[int(reply) - 1]
-            customer = create_chisme_contact(query)
+            customer = await asyncio.to_thread(create_chisme_contact, query)
             await ctx.send(f"📇 Created Chisme customer card for `{customer.get('name') or query}`.")
             return customer
         reply = await ask(
