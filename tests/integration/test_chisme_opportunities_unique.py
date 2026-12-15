@@ -111,3 +111,17 @@ def test_promote_updates_the_opportunity_another_writer_inserted_first(chismebot
     assert row["opportunity_name"] == "other writer"
     assert row["scope_notes"] == "race probe"
     assert db.table("chisme_leads").select("status").eq("id", lead["id"]).execute().data[0]["status"] == "processed"
+
+
+def test_promoting_again_updates_by_lead_and_returns_the_fresh_row(chismebot, db, factories):
+    card = factories.chisme_contact("Chisme Probe Papa")
+    lead = factories.chisme_lead(raw_notes="first notes", status="unprocessed", contact_id=card["id"])
+    first = chismebot.promote_lead_to_opportunity(chismebot.get_lead_by_id(lead["id"]), "Callback")
+    db.table("chisme_leads").update({"raw_notes": "second notes"}).eq("id", lead["id"]).execute()
+
+    second = chismebot.promote_lead_to_opportunity(chismebot.get_lead_by_id(lead["id"]), "Callback")
+
+    [row] = _opportunities(db, lead["id"])
+    assert first is not None and second is not None
+    assert second["id"] == first["id"] == row["id"]
+    assert second["scope_notes"] == row["scope_notes"] == "second notes"

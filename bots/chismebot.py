@@ -1014,8 +1014,8 @@ def _promote_lead_to_opportunity_locked(lead: Optional[Row], label: str) -> Opti
     existing=response_rows(supabase.table("chisme_opportunities").select("*").eq("lead_id",lead["id"]).limit(1).execute())
     payload={"contact_id":lead.get("contact_id"),"scope_notes":lead.get("raw_notes") or "","next_action":lead.get("next_action"),"callback_date":lead.get("callback_date"),"status":"open","updated_at":now_iso()}
     if existing:
-        opp=existing[0]
-        supabase.table("chisme_opportunities").update(payload).eq("id",opp["id"]).execute()
+        # By lead_id, not id: the row the lookup saw may be a duplicate the #383 migration is deleting.
+        rows=response_rows(supabase.table("chisme_opportunities").update(payload).eq("lead_id",lead["id"]).execute())
     else:
         try:
             rows=response_rows(supabase.table("chisme_opportunities").insert({**payload,"lead_id":lead["id"],"opportunity_name":lead_opportunity_name(lead,label),"pipeline_stage":"New Opportunity","temperature":50}).execute())
@@ -1024,9 +1024,9 @@ def _promote_lead_to_opportunity_locked(lead: Optional[Row], label: str) -> Opti
             if exc.code != "23505":
                 raise
             rows=response_rows(supabase.table("chisme_opportunities").update(payload).eq("lead_id",lead["id"]).execute())
-        if not rows:
-            return None
-        opp=rows[0]
+    if not rows:
+        return None
+    opp=rows[0]
     supabase.table("chisme_leads").update({"status":"processed","updated_at":now_iso()}).eq("id",lead["id"]).execute()
     return opp
 
