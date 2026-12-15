@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import hashlib
 import os
 import re
 import threading
@@ -50,9 +51,6 @@ CAPTURE_IDLE_SECONDS = 60 * 60
 # The Supabase calls run in worker threads, and lead promotion is a read-then-insert with no unique
 # constraint behind it, so concurrent callers in this process are serialized here.
 _promotion_lock = threading.Lock()
-# (lead id, label, note) of customer-card notes written whose lead-side write has not succeeded yet, so a retry
-# does not add the same card note twice.
-_card_notes_pending: set = set()
 
 
 # ------------------------------------------------------------
@@ -358,19 +356,18 @@ def synthesize_summary(contact: Row, note: str) -> str:
 
 
 def insert_journal_note(journal: Row, contact_id: Any, note: str, created_by: Optional[str] = None,
-                        note_type: str = "chisme") -> Optional[Row]:
-    rows = response_rows(
-        supabase.table("chisme_notes")
-        .insert({
-            "journal_id": journal["id"],
-            "contact_id": contact_id,
-            "note_date": today_date(),
-            "note_type": note_type,
-            "note_text": note,
-            "created_by": created_by,
-        })
-        .execute()
-    )
+                        note_type: str = "chisme", source: Optional[Tuple[str, str]] = None) -> Optional[Row]:
+    row = {
+        "journal_id": journal["id"],
+        "contact_id": contact_id,
+        "note_date": today_date(),
+        "note_type": note_type,
+        "note_text": note,
+        "created_by": created_by,
+    }
+    if source:
+        row["source_lead_id"], row["source_key"] = source
+    rows = response_rows(supabase.table("chisme_notes").insert(row).execute())
     return rows[0] if rows else None
 
 
@@ -381,12 +378,14 @@ def insert_contact_note(contact_id: Any, note: str, created_by: Optional[str] = 
     return insert_journal_note(journal, contact_id, note, created_by, note_type) if journal else None
 
 
-def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_type: str = "chisme") -> Optional[Row]:
+def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_type: str = "chisme",
+             source: Optional[Tuple[str, str]] = None) -> Optional[Row]:
+    """Journal the note and refresh the card; source (lead id, copy key) marks a copy of a lead's note."""
     journal = ensure_journal(contact["id"])
     if not journal:
         return None
 
-    row = insert_journal_note(journal, contact["id"], note, created_by, note_type)
+    row = insert_journal_note(journal, contact["id"], note, created_by, note_type, source)
 
     summary = synthesize_summary(contact, note)
     followup = extract_followup_date(note)
@@ -799,6 +798,26 @@ def get_contact_by_id(contact_id: Any) -> Optional[Row]:
     return rows[0] if rows else None
 
 
+def lead_copy_key(kind: str, *parts: str) -> str:
+    """Key of one lead-note copy on a card, unique per (card, lead) in chisme_notes (bug #385)."""
+    return f"{kind}:" + hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
+
+
+def copy_lead_note_to_card(contact: Row, lead_id: str, key: str, text: str, created_by: Optional[str]) -> None:
+    """Put one lead note on the card once: a copy already stored under this lead and key is not added again.
+
+    The key lives in the database, so a retry after a failed later write, or after a restart, finds the copy.
+    """
+    already = response_rows(
+        supabase.table("chisme_notes").select("id")
+        .eq("contact_id", contact["id"]).eq("source_lead_id", lead_id).eq("source_key", key).limit(1).execute()
+    )
+    if already:
+        return
+    if not add_note(contact, text, created_by=created_by, note_type="lead", source=(lead_id, key)):
+        raise RuntimeError(f"could not copy the lead note to contact {contact['id']}")
+
+
 def link_lead_to_contact(lead: Row, contact: Row, created_by: Optional[str] = None) -> Row:
     """Set the lead's contact and put everything captured so far on that customer's card."""
     current = get_lead_by_id(lead["id"]) or lead
@@ -810,15 +829,9 @@ def link_lead_to_contact(lead: Row, contact: Row, created_by: Optional[str] = No
     raw = (current.get("raw_notes") or lead.get("raw_notes") or "").strip()
     if raw:
         text = f"Lead notes:\n{raw}"
-        # A copy that landed but whose link write then failed is already on the card: do not add it again.
-        already = response_rows(
-            supabase.table("chisme_notes").select("id")
-            .eq("contact_id", contact["id"]).eq("note_type", "lead").eq("note_text", text).limit(1).execute()
-        )
-        if not already:
-            saved = add_note(contact, text, created_by=created_by or lead.get("captured_by"), note_type="lead")
-            if not saved:
-                raise RuntimeError(f"could not copy the lead notes to contact {contact['id']}")
+        # A copy that landed but whose link write then failed is already on the card: it is not added again.
+        copy_lead_note_to_card(contact, lead["id"], lead_copy_key("link", text), text,
+                               created_by or lead.get("captured_by"))
     supabase.table("chisme_leads").update({"contact_id": contact["id"], "updated_at": now_iso()}).eq("id", lead["id"]).execute()
     return get_lead_by_id(lead["id"]) or lead
 
@@ -879,16 +892,12 @@ def record_lead_note(lead: Row, note: str, label: str, created_by: Optional[str]
     """Append to the lead's raw notes and, when the lead has a customer card, add the same note there."""
     contact = get_contact_by_id(lead["contact_id"]) if lead.get("contact_id") else None
     if contact:
-        # The card goes first: if it fails nothing was written and a retry is clean. If the lead write below
-        # then fails, the pending marker tells the retry the card already has this note.
-        key = (lead["id"], label, note.strip())
-        if key not in _card_notes_pending:
-            if not add_note(contact, f"{label}: {note.strip()}", created_by=created_by, note_type="lead"):
-                raise RuntimeError(f"could not add the note to contact {contact['id']}")
-            _card_notes_pending.add(key)
-        combined = append_lead_note(lead, note, label)
-        _card_notes_pending.discard(key)
-        return combined
+        # The card goes first. The copy key includes the lead's notes as they are before this note is appended:
+        # until the lead write lands they do not change, so a retry finds the copy already on the card; once it
+        # lands they differ, so the same note sent again on purpose is added again.
+        lead = get_lead_by_id(lead["id"]) or lead
+        key = lead_copy_key("note", label, note.strip(), lead.get("raw_notes") or "")
+        copy_lead_note_to_card(contact, lead["id"], key, f"{label}: {note.strip()}", created_by)
     return append_lead_note(lead, note, label)
 
 

@@ -343,9 +343,8 @@ async def test_note_retry_after_restart_does_not_duplicate_card_note(chismebot, 
         broken.setattr(chismebot, "append_lead_note", boom)
         with pytest.raises(RuntimeError):
             chismebot.record_lead_note(lead, "left voicemail", "Contact outcome")
-    monkeypatch.setattr(chismebot, "_card_notes_pending", set(), raising=False)  # the process restarted
-
-    chismebot.record_lead_note(lead, "left voicemail", "Contact outcome")
+    # A restart loses everything in memory, so the retry starts from a fresh copy of the lead row.
+    chismebot.record_lead_note(dict(lead), "left voicemail", "Contact outcome")
 
     assert len(_rows(db, "chisme_notes", contact_id=card["id"], note_type="lead")) == 1
 
