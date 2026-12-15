@@ -151,22 +151,47 @@ async def test_tengo_lists_item_and_alerts_matching_buyer(vuelta_bot, make_ctx, 
     assert "Looking for a wheelbarrow" in ctx.sent_text
 
 
-async def test_tengo_stores_first_image_attachment(vuelta_bot, make_ctx, db):
+async def test_tengo_copies_first_image_attachment_to_storage(vuelta_bot, bot_modules, make_ctx, db):
+    """Bug #13: Discord attachment links expire, so the photo is copied to Supabase Storage."""
     bot, cog = vuelta_bot
+    photo = b"\x89PNG fictitious roller photo"
     attachments = [
-        fakes.FakeAttachment("notes.txt", "text/plain"),
-        fakes.FakeAttachment("pic.png", "image/png"),
+        fakes.FakeAttachment("notes.txt", "text/plain", data=b"not a photo"),
+        fakes.FakeAttachment("pic.png", "image/png", data=photo),
     ]
     ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID, attachments=attachments)
 
     await bot.get_command("tengo").callback(cog, ctx, description="paint roller")
 
     item = db.table("vuelta_items").select("*").eq("item_name", "paint roller").execute().data[0]
-    assert item["photo_url"] == "https://example.invalid/pic.png"
+    bucket = bot_modules["vueltabot"].ITEM_PHOTO_BUCKET
+    prefix = db.storage.from_(bucket).get_public_url(f"{AUTHOR_ID}/")
+    assert item["photo_url"].startswith(prefix)
+    assert item["photo_url"].endswith(".png")
+    path = item["photo_url"][len(prefix) - len(f"{AUTHOR_ID}/"):]
+    assert db.storage.from_(bucket).download(path) == photo
     embeds = _embeds(ctx)
     assert len(embeds) == 1
-    assert embeds[0].image.url == "https://example.invalid/pic.png"
+    assert embeds[0].image.url == item["photo_url"]
     assert "Possible matches" not in ctx.sent_text
+
+
+async def test_tengo_lists_item_without_photo_when_upload_fails(vuelta_bot, bot_modules, make_ctx, db, monkeypatch):
+    bot, cog = vuelta_bot
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(bot_modules["vueltabot"], "upload_item_photo", refuse)
+    attachments = [fakes.FakeAttachment("pic.png", "image/png", data=b"photo")]
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID, attachments=attachments)
+
+    await bot.get_command("tengo").callback(cog, ctx, description="paint roller")
+
+    item = db.table("vuelta_items").select("*").eq("item_name", "paint roller").execute().data[0]
+    assert item["photo_url"] is None
+    assert _embeds(ctx)[0].image.url is None
+    assert "photo" in ctx.sent_text.lower()
 
 
 async def test_tengo_without_text_shows_usage(vuelta_bot, make_ctx, db):
