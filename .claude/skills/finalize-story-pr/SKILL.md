@@ -64,7 +64,7 @@ Pick the interpreter: `main=$(dirname "$(git -C <wt> rev-parse --path-format=abs
 Run each as a foreground Bash call with `timeout: 600000`, wrapped in `timeout 590`. Never use `run_in_background`, `Monitor`, or end your turn waiting for a notification: this runs headless.
 
 1. **Compile check (mandatory):** `cd <wt> && timeout 590 <py> -m py_compile cholobots.py config.py db/database.py bots/*.py; echo "exit=$?"`
-2. **Bot unit tests:** if any test file exists under `tests/` outside `tests/scripts/`, `cd <wt> && timeout 590 <py> -m pytest -q --ignore=tests/scripts; echo "exit=$?"`. Otherwise record "no test suite yet (#34)".
+2. **Bot unit tests:** if any test file exists under `tests/unit/`, `cd <wt> && timeout 590 <py> -m pytest -q tests/unit; echo "exit=$?"`. Otherwise record "no test suite yet (#34)". Never collect `tests/unit` and `tests/integration` in one pytest call: the integration conftest only sets up when pytest starts in `tests/integration`, so a combined run skips every integration test or exits 2 (bug #267). Integration tests run in CI (`integration`) and locally through `make test-integration` (see `docs/testing-workflow.md`).
 3. **Script tests:** if the branch changes `scripts/` or `tests/scripts/`, `cd <wt> && timeout 590 <py> -m pytest tests/scripts -q` and each `bash tests/scripts/test-*.sh` that covers a changed script.
 4. **Lint:** if ruff is configured (`ruff.toml`, `.ruff.toml`, or `[tool.ruff]` in `pyproject.toml`), `cd <wt> && ruff check .`. Otherwise record "no linter configured yet (#33)".
 4b. **Type check:** `cd <wt> && timeout 590 make typecheck` (ty, #203). Fix every diagnostic; there is no baseline.

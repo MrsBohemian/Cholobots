@@ -24,7 +24,8 @@ Environment:
   MERGE_TRAIN_REMOTE   git remote that holds PR branches and the target (default: upstream)
 
 Post-rebase check: `python -m py_compile cholobots.py config.py db/database.py bots/*.py`,
-then `python -m pytest -q tests --ignore=tests/scripts` once a unit-test suite exists (#34).
+then `python -m pytest -q tests/unit` once that suite exists (#34). Integration tests need
+their own pytest session (`make test-integration`, bug #267) and run in CI.
 After a merge into main the fork's main is fast-forwarded to upstream/main
 (`git push origin refs/remotes/upstream/main:refs/heads/main`, never forced), which runs
 the Taiga sync on Alterna-Dev-Studio/Cholobots. A failure is logged as a warning naming
@@ -59,7 +60,8 @@ GH_REPO = os.environ.get("GH_REPO", "MrsBohemian/Cholobots")
 REMOTE = os.environ.get("MERGE_TRAIN_REMOTE", "upstream")
 
 # Post-rebase checks. Cholobots has no build step: the compile check always runs,
-# and pytest runs once a suite exists outside the helper-script tests (story #34).
+# and pytest runs tests/unit once it exists (story #34). The integration conftest only
+# sets up when pytest starts in tests/integration, so it never joins this run (bug #267).
 # gh pr list stops silently at --limit; discovery treats a full page as truncation.
 EPIC_PR_LIST_LIMIT = 1000
 # Upper bound for the all-states PR listing used to verify an integration PR's parents.
@@ -77,7 +79,7 @@ def check_python(venv_python=VENV_PYTHON):
 
 CHECK_PYTHON = check_python()
 COMPILE_CHECK_CMD = f"{shlex.quote(CHECK_PYTHON)} -m py_compile cholobots.py config.py db/database.py bots/*.py"
-UNIT_TEST_CMD = f"{shlex.quote(CHECK_PYTHON)} -m pytest -q tests --ignore=tests/scripts"
+UNIT_TEST_CMD = f"{shlex.quote(CHECK_PYTHON)} -m pytest -q tests/unit"
 
 # -- Exit codes --
 EXIT_OK = 0
@@ -853,14 +855,8 @@ def gh_cmd(args):
 
 
 def has_unit_tests(root="."):
-    """True when tests/ holds a test suite besides the helper-script tests."""
-    tests_dir = os.path.join(root, "tests")
-    if not os.path.isdir(tests_dir):
-        return False
-    for dirpath, dirnames, filenames in os.walk(tests_dir):
-        if os.path.relpath(dirpath, tests_dir).split(os.sep)[0] == "scripts":
-            dirnames[:] = []
-            continue
+    """True when tests/unit holds a test file."""
+    for _dirpath, _dirnames, filenames in os.walk(os.path.join(root, "tests", "unit")):
         if any(f.startswith("test_") and f.endswith(".py") for f in filenames):
             return True
     return False
