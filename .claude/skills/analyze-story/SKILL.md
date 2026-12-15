@@ -147,7 +147,7 @@ Gather all the context the implementer will need. The implementer should only ne
 
 - **Entry point** (`cholobots.py`): bot setup, `on_ready` load order, the attachment gate in `on_message`, `!cholobots` help
 - **Persona module** (`bots/<persona>.py`): commands registered in `register_*` closures (chismebot, metichebot, guardabot, crudobot), the Obi Juan Cog, or the vueltabot extension
-- **Supabase tables** used through each module's own client; the schema is not in the repo (story #32 adds a baseline migration)
+- **Supabase tables** used through each module's own client; the schema of record is `supabase/migrations/`, starting from the `20261109194905_remote_baseline.sql` baseline of the hosted project
 - **Legacy storage**: `db/database.py` (SQLite, mostly dead), Crudobot's local JSON reports
 - **Config** (`config.py`): env vars, the shared OpenAI client
 - **Dashboards**: static HTML in `mobile/` reading Supabase with the publishable key
@@ -181,7 +181,7 @@ Answer every item in the plan (Architecture section). Each one has burned this c
 3. **In-memory sessions.** Session dicts keyed by `author.id` (or channel) never expire and die on restart, and a user in two guilds shares one entry. Say where the new flow keeps state, how it ends (complete, `cancel`, timeout) and what happens after a redeploy. New `bot.wait_for` calls take a `timeout=` (story #24).
 4. **Blocking I/O.** Supabase `.execute()`, `urllib`, SQLite and OpenAI calls block the event loop. New slow calls go through `asyncio.to_thread` (or the `run_db()` helper once story #22 lands).
 5. **Identity and time.** `DISCORD_USER_TO_PERSON` (`bots/metichebot.py:120`) maps four hardcoded IDs; unknown users become `UNKNOWN:<id>` (their own `daily_tasks` key, `unknown:<id>`); story #40 replaces the map. Timezone is `America/Chicago`; each module has its own `now_iso()` (naive local vs UTC-aware). Say which identity the feature uses and which clock (story #27 for the shared clock).
-6. **Tables and columns.** Name every Supabase table and column read or written, each inferred from an existing query (cite it). New tables or columns need a migration: plan a migration file under `supabase/migrations/` (`supabase migration new`), never a hand edit in the Supabase dashboard; while the push gate is closed the change reaches production only through the go-live checklist in `docs/database-migrations.md`. New tables enable RLS explicitly. No table has a tenant column; anything under epic #3 follows the #37 decision.
+6. **Tables and columns.** Name every Supabase table and column read or written, each checked against its definition in `supabase/migrations/` (cite the migration file) and the existing queries that use it. New tables or columns need a migration: plan a migration file under `supabase/migrations/` (`supabase migration new`), never a hand edit in the Supabase dashboard; while the push gate is closed the change reaches production only through the go-live checklist in `docs/database-migrations.md`. New tables enable RLS explicitly. No table has a tenant column; anything under epic #3 follows the #37 decision.
 7. **Help text.** A new or renamed command updates that persona's `!<persona>` help command (`!metichebot`, `!chismebot`, `!guardabot`, `!crudobot`, `!obijuan`, `!vueltabot`) and, if it is a headline feature, `!cholobots` in `cholobots.py`. Keep the Spanglish persona voice.
 8. **Command-name collisions.** Grep every `name=` and `aliases=` across `cholobots.py` and `bots/*.py` for the proposed name and aliases. Unprefixed names exist in several personas (`note`, `update`, `accept`, `lead`, `cancel`, `claim`, `report`, `close`...).
 9. **Errors.** Unexpected errors in commands reach the global `on_command_error` and `bots/errors.py` (persona-voiced reply with a ref code). A new `on_message` listener, or a command that catches its own errors, must use `new_ref`/`log_failure`/`safe_send` from `bots/errors.py` and reply in persona. Say what the user sees when a Supabase call fails mid-flow and whether the session survives.
@@ -278,7 +278,7 @@ Only create tasks for work that actually needs doing.
 
 ## Implementation Details
 
-- Exact function signatures, Supabase table/column names (with the query they were inferred from)
+- Exact function signatures, Supabase table/column names (with the migration that defines them)
 - The pattern to follow, with the actual code from the codebase
 - Listener, attachment-gate, timeout and blocking-I/O handling from the hazard checklist that applies to this task
 

@@ -107,7 +107,7 @@ Go through the ten items in `.claude/skills/analyze-story/SKILL.md` Step 5e (lis
 
 ### 3f. Gather implementation context
 
-For each file that changes, note the exact function signatures, the surrounding patterns, the Supabase table/column names (cite the query each was inferred from; the schema is not in the repo), and any related tests. Capture the actual code of any pattern the plan references.
+For each file that changes, note the exact function signatures, the surrounding patterns, the Supabase table/column names (cite the `supabase/migrations/` file that defines each; that directory is the schema of record), and any related tests. Capture the actual code of any pattern the plan references.
 
 ### 3g. Identify prerequisites
 
@@ -172,7 +172,7 @@ Every section is required. Prerequisites comes first; never put a sequencing con
 #### 1. [File path: description of change]
 
 - Exact function signatures and lines involved (`file:line`)
-- Supabase tables/columns touched (with the query they were inferred from)
+- Supabase tables/columns touched (with the migration that defines them)
 - Pattern to follow, with the actual code:
 
 \```python

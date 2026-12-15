@@ -146,7 +146,7 @@ git diff --name-only --diff-filter=U
    - Both sides intentionally changed the same logic/behavior in different ways
    - The resolution would change the functional intent of either story
    - You're uncertain which side is correct after reading both stories
-   - The conflict involves a Supabase table or column used across bots (`crudo_*`, `chisme_*`, `obijuan_*`, `wtp_*`; the schema is not in the repo, so column names can only be checked against queries), a shared timestamp convention, or a schema migration file
+   - The conflict involves a Supabase table or column used across bots (`crudo_*`, `chisme_*`, `obijuan_*`, `wtp_*`; check column names against `supabase/migrations/`, the schema of record), a shared timestamp convention, or a schema migration file
    - The conflict involves the `on_message` listeners, the attachment-gate whitelist logic, or `bot.wait_for` flows where both sides changed control flow
    - More than 10 files have non-trivial conflicts in a single rebase round
 
