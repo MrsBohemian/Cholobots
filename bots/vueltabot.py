@@ -23,6 +23,7 @@ TRANSPORTATION_CHANNEL_ID = int(os.getenv("TRANSPORTATION_CHANNEL_ID", "0"))
 # Public bucket for listing photos (migration 20261215011014_vuelta_photos_bucket).
 # Discord attachment links are signed and expire, so they are never stored (bug #13).
 ITEM_PHOTO_BUCKET = "vuelta-photos"
+ITEM_PHOTO_MAX_BYTES = 25 * 1024 * 1024  # the bucket's file_size_limit
 
 Row = Dict[str, Any]
 
@@ -154,6 +155,9 @@ async def store_first_image(ctx: commands.Context, seller_id: str) -> Optional[s
 
     if attachment is None:
         return None
+
+    if attachment.size > ITEM_PHOTO_MAX_BYTES:
+        raise ValueError(f"photo is {attachment.size} bytes, over the {ITEM_PHOTO_MAX_BYTES} limit")
 
     data = await attachment.read()
     return await asyncio.to_thread(
