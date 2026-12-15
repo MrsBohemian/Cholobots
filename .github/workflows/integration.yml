@@ -60,14 +60,18 @@ jobs:
       - name: Start local Supabase
         # A fresh stack applies supabase/migrations then supabase/seed.sql. Only the
         # services the tests and the baseline schema need are started. A start that fails
-        # (once, on PR #63: host port 54322 already in use on a fresh runner) is retried
-        # once after a clean stop, and the listening ports are printed so a repeat shows
-        # what held the port.
+        # (on PRs #63 and #69, bug #379: host port 54322 already in use on a fresh runner)
+        # is retried once after a clean stop and a short pause for the released ports, and
+        # the listening ports and every container are printed so a repeat shows what held
+        # the port.
         run: |
           if ! supabase start -x studio,postgres-meta,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor; then
             echo "::warning::supabase start failed; retrying once. Listening TCP ports:"
             sudo ss -ltnp || true
+            echo "Containers:"
+            docker ps -a || true
             supabase stop --no-backup || true
+            sleep 5
             supabase start -x studio,postgres-meta,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor
           fi
       - name: Integration tests
