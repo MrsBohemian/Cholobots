@@ -65,6 +65,27 @@ async def test_gadd_creates_row_with_metadata(guard_bot, make_ctx, db):
     assert float(rows[0]["quantity"]) == 100
 
 
+async def test_gadd_keeps_multi_word_category_and_unit(guard_bot, make_ctx, db):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gadd").callback(
+        ctx, text='drill bits qty:2 loc:C4 category:"power tools" unit:"box of 10"'
+    )
+
+    rows = _items(db, "drill bits", "C4")
+    assert len(rows) == 1
+    assert rows[0]["category"] == "power tools"
+    assert rows[0]["unit"] == "box of 10"
+    assert _events(db, "drill bits", "add")[0]["discord_user_id"] == str(AUTHOR_ID)
+
+
+async def test_gadd_rejects_location_off_the_grid(guard_bot, make_ctx, db):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gadd").callback(ctx, text="zip ties qty:5 loc:Z9")
+
+    assert "A1 to E5" in ctx.sent_text
+    assert db.table("inventory_items").select("*").eq("item_name", "zip ties").execute().data == []
+
+
 @pytest.mark.parametrize(
     ("qty", "complaint"),
     [
@@ -95,9 +116,30 @@ async def test_gremove_reduces_stock(guard_bot, make_ctx, db, stock):
     assert float(events[0]["quantity"]) == 10
 
 
+async def test_gremove_records_who_made_the_change(guard_bot, make_ctx, db, stock):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gremove").callback(ctx, text=f"{ITEM} qty:10 loc:A3")
+
+    event = _events(db, ITEM, "remove")[0]
+    assert event["discord_user_id"] == str(AUTHOR_ID)
+    assert event["channel_id"] == str(CHANNEL_ID)
+    assert event["guild_id"] == str(ctx.guild.id)
+    assert event["location"] == "A3"
+    assert event["unit"] == "each"
+
+
+async def test_gremove_taking_the_last_asks_for_confirmation(guard_bot, make_ctx, db, stock):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gremove").callback(ctx, text=f"{ITEM} qty:50 loc:A3")
+
+    assert "confirm:yes" in ctx.sent_text
+    assert float(_items(db, ITEM, "A3")[0]["quantity"]) == 50
+    assert _events(db, ITEM, "remove") == []
+
+
 async def test_gremove_short_deletes_row_and_reports_shortfall(guard_bot, make_ctx, db, stock):
     ctx = _ctx(make_ctx)
-    await guard_bot.get_command("gremove").callback(ctx, text=f"{ITEM} qty:60 loc:A3")
+    await guard_bot.get_command("gremove").callback(ctx, text=f"{ITEM} qty:60 loc:A3 confirm:yes")
 
     assert _items(db, ITEM, "A3") == []
     assert "Removed 50 of requested 60" in ctx.sent_text
@@ -126,6 +168,41 @@ async def test_gremove_unknown_item_writes_nothing(guard_bot, make_ctx, db):
     assert _events(db, "unobtainium", "remove") == []
 
 
+async def test_gremove_with_several_matches_asks_which_and_writes_nothing(
+    guard_bot, make_ctx, db, factories
+):
+    factories.inventory_item("finish nails", 10, "B3")
+    factories.inventory_item("nail gun", 1, "B4")
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gremove").callback(ctx, text="nail qty:1 confirm:yes")
+
+    assert "More than one" in ctx.sent_text
+    assert "finish nails" in ctx.sent_text and "nail gun" in ctx.sent_text
+    assert float(_items(db, "finish nails", "B3")[0]["quantity"]) == 10
+    assert len(_items(db, "nail gun", "B4")) == 1
+    assert _events(db, "finish nails", "remove") == []
+    assert _events(db, "nail gun", "remove") == []
+
+
+async def test_gremove_prefers_the_exact_name(guard_bot, make_ctx, db, factories):
+    factories.inventory_item("finish nails", 10, "B3")
+    factories.inventory_item("Nails", 30, "B3")
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gremove").callback(ctx, text="nails qty:5")
+
+    assert float(_items(db, "Nails", "B3")[0]["quantity"]) == 25
+    assert float(_items(db, "finish nails", "B3")[0]["quantity"]) == 10
+    assert [float(e["quantity"]) for e in _events(db, "Nails", "remove")] == [5]
+
+
+async def test_gremove_rejects_location_off_the_grid(guard_bot, make_ctx, db, stock):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gremove").callback(ctx, text=f"{ITEM} qty:1 loc:Z9")
+
+    assert "A1 to E5" in ctx.sent_text
+    assert float(_items(db, ITEM, "A3")[0]["quantity"]) == 50
+
+
 async def test_gmove_moves_stock_and_keeps_metadata(guard_bot, make_ctx, db, stock):
     ctx = _ctx(make_ctx)
     await guard_bot.get_command("gmove").callback(ctx, text=f"{ITEM} qty:20 from:A3 to:D2")
@@ -142,6 +219,25 @@ async def test_gmove_moves_stock_and_keeps_metadata(guard_bot, make_ctx, db, sto
     events = _events(db, ITEM, "move")
     assert len(events) == 1
     assert events[0]["location"] == "D2"
+
+
+async def test_gmove_keeps_the_matched_name_at_the_destination(guard_bot, make_ctx, db, stock):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gmove").callback(ctx, text="CONDUIT qty:5 from:A3 to:D2")
+
+    assert len(_items(db, ITEM, "D2")) == 1
+    assert _items(db, "CONDUIT", "D2") == []
+    event = _events(db, ITEM, "move")[0]
+    assert event["discord_user_id"] == str(AUTHOR_ID)
+
+
+async def test_gmove_rejects_destination_off_the_grid(guard_bot, make_ctx, db, stock):
+    ctx = _ctx(make_ctx)
+    await guard_bot.get_command("gmove").callback(ctx, text=f"{ITEM} qty:5 from:A3 to:garage")
+
+    assert "A1 to E5" in ctx.sent_text
+    assert float(_items(db, ITEM, "A3")[0]["quantity"]) == 50
+    assert _events(db, ITEM, "move") == []
 
 
 async def test_gmove_refuses_when_short(guard_bot, make_ctx, db, stock):
