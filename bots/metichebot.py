@@ -2392,6 +2392,64 @@ def parse_braindump_categories(response: str, items: List[str]) -> Dict[str, Lis
 
     return buckets
     
+def save_braindump(
+    ctx: commands.Context,
+    person: str,
+    buckets: Dict[str, List[str]],
+    week: str,
+    execution: FinancialExecution,
+    calendar_json: Dict[str, Any],
+    quarterly_goals: List[str],
+    yearly_goals: List[str],
+) -> Tuple[int, str]:
+    """Persist a sorted !mbraindump; returns how many today items were new and the day week items went to."""
+    save_important_items(
+        person=person,
+        discord_user=str(ctx.author),
+        channel_id=str(ctx.channel.id),
+        items=buckets["important"],
+    )
+    save_important_items(
+        person=person,
+        discord_user=str(ctx.author),
+        channel_id=str(ctx.channel.id),
+        items=buckets["hold"],
+        status="held",
+    )
+
+    date_key = today_iso()
+    merged_today = normalize_daily_items(load_daily_tasks(person, date_key))
+    seen_today = {normalize_task(task.get("text", "")) for task in merged_today}
+    added_today = 0
+    for item in buckets["today"]:
+        normalized = normalize_task(item)
+        if normalized and normalized not in seen_today:
+            merged_today.append({"text": item, "done": False, "source": "mbraindump"})
+            seen_today.add(normalized)
+            added_today += 1
+
+    if added_today:
+        replace_daily_tasks(person, date_key, merged_today)
+
+    # "This week" has no day yet: park it on the week's last day so it shows in !mschedule.
+    week_end = (datetime.fromisoformat(week) + timedelta(days=6)).date().isoformat()
+    if buckets["week"]:
+        week_tasks = [{"text": item, "done": False, "source": "mbraindump_week"} for item in buckets["week"]]
+        calendar_json[person] = merge_days(calendar_json.get(person, {}), {week_end: week_tasks})
+
+    save_weekly_snapshot(
+        ctx,
+        week,
+        execution,
+        calendar_json,
+        wants_bodydouble=False,
+        quarterly_goals=quarterly_goals,
+        yearly_goals=yearly_goals,
+    )
+
+    return added_today, week_end
+
+
 def register_metiche(bot: commands.Bot):
     global metiche_instance
     metiche_instance = MeticheManager(bot)
@@ -3842,48 +3900,16 @@ def register_metiche(bot: commands.Bot):
 
         person = get_person_from_discord(ctx.author.id)
 
-        save_important_items(
-            person=person,
-            discord_user=str(ctx.author),
-            channel_id=str(ctx.channel.id),
-            items=buckets["important"],
-        )
-        save_important_items(
-            person=person,
-            discord_user=str(ctx.author),
-            channel_id=str(ctx.channel.id),
-            items=buckets["hold"],
-            status="held",
-        )
-
-        date_key = today_iso()
-        merged_today = normalize_daily_items(load_daily_tasks(person, date_key))
-        seen_today = {normalize_task(task.get("text", "")) for task in merged_today}
-        added_today = 0
-        for item in buckets["today"]:
-            normalized = normalize_task(item)
-            if normalized and normalized not in seen_today:
-                merged_today.append({"text": item, "done": False, "source": "mbraindump"})
-                seen_today.add(normalized)
-                added_today += 1
-
-        if added_today:
-            replace_daily_tasks(person, date_key, merged_today)
-
-        # "This week" has no day yet: park it on the week's last day so it shows in !mschedule.
-        week_end = (datetime.fromisoformat(week) + timedelta(days=6)).date().isoformat()
-        if buckets["week"]:
-            week_tasks = [{"text": item, "done": False, "source": "mbraindump_week"} for item in buckets["week"]]
-            calendar_json[person] = merge_days(calendar_json.get(person, {}), {week_end: week_tasks})
-
-        save_weekly_snapshot(
+        added_today, week_end = await asyncio.to_thread(
+            save_braindump,
             ctx,
+            person,
+            buckets,
             week,
             execution,
             calendar_json,
-            wants_bodydouble=False,
-            quarterly_goals=quarterly_goals,
-            yearly_goals=yearly_goals,
+            quarterly_goals,
+            yearly_goals,
         )
 
         status_lines = []
