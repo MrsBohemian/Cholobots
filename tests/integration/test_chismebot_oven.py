@@ -133,6 +133,8 @@ async def test_approved_step_refuses_when_the_oven_is_full(chismebot, chisme_bot
 
 
 async def test_cremove_refuses_a_customer_not_in_the_oven(chismebot, chisme_bot, ctx, factories, empty_oven):
+    earlier = factories.chisme_contact("Earlier Oven Probe", hotlist_temperature=100)
+    chismebot.cremove_sessions[AUTHOR_ID] = {"contact": earlier, "step": "reason"}
     factories.chisme_contact("Stovetop Probe", hotlist_temperature=70)
 
     await chisme_bot.get_command("cremove").callback(ctx, lookup="Stovetop Probe")

@@ -1688,6 +1688,8 @@ def register_chisme(bot: commands.Bot) -> None:
             .execute()
         )
         if not in_oven:
+            # Drop an earlier !cremove still waiting for a reason, so the next reply cannot apply to it.
+            cremove_sessions.pop(ctx.author.id, None)
             await ctx.send(f"**{contact.get('name')}** is not in the Oven. Nothing to take out.")
             return
 
