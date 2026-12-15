@@ -1250,21 +1250,31 @@ def fetch_due_pings(now: datetime) -> List[Row]:
     return response_rows(response)
 
 
-def advance_ping_schedule(ping_id: str, interval_minutes: int) -> None:
+def advance_ping_schedule(ping_id: str, interval_minutes: int, fetched_next_ping_at: Optional[str]) -> bool:
+    """Move the fetched row's next_ping_at forward; True when this tick claimed it.
+
+    Only the row version the scheduler fetched is advanced: a !mquiet, !mstopday or
+    !mtoday that stopped it after the fetch, or a !mtoday/!mping upsert that re-armed
+    it with a new next_ping_at, makes this a no-op, and the caller must not send.
+    """
     if supabase is None:
-        return
+        return False
 
     next_ping_at = local_now() + timedelta(minutes=interval_minutes)
 
-    (
+    query = (
         supabase.table("metiche_ping_schedules")
         .update({
             "updated_at": local_now().isoformat(),
             "next_ping_at": next_ping_at.isoformat(),
         })
         .eq("id", ping_id)
-        .execute()
+        .eq("status", "active")
+        .eq("is_on", True)
     )
+    if fetched_next_ping_at is not None:
+        query = query.eq("next_ping_at", fetched_next_ping_at)
+    return bool(response_rows(query.execute()))
 
 
 def stop_ping_schedules(channel_id: int, person: Optional[str] = None) -> None:
@@ -2020,15 +2030,18 @@ class MeticheManager:
                     idle_minutes = (local_now() - last_activity).total_seconds() / 60
 
                     if idle_minutes < interval:
-                        advance_ping_schedule(ping["id"], interval)
+                        advance_ping_schedule(ping["id"], interval, ping.get("next_ping_at"))
                         continue
+
+                # Claim before sending: a stop or re-arm that landed after the fetch
+                # leaves this row stale, and its check-in must not go out (bug #384).
+                if not advance_ping_schedule(ping["id"], interval, ping.get("next_ping_at")):
+                    continue
 
                 session.awaiting_checkin_response = True
                 session.last_checkin_focus = session.active_task
 
                 await messageable.send(format_ping_prompt(ping))
-
-                advance_ping_schedule(ping["id"], interval)
 
             except Exception as e:
                 print(

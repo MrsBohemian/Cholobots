@@ -1,4 +1,4 @@
-# ABOUTME: Regression tests for bug #1: Que Onda ping schedules that outlive their session, per-person quiet, owner-only activity.
+# ABOUTME: Regression tests for bugs #1 and #384: Que Onda ping schedules that outlive their session, stale fetched rows, per-person quiet, owner-only activity.
 # ABOUTME: Inserts metiche_ping_schedules rows directly and drives one scheduler tick or the command callbacks.
 from datetime import datetime, timedelta
 
@@ -284,6 +284,43 @@ async def test_stop_sends_no_notice_for_row_stopped_while_in_flight(metiche_bot,
     await _tick(metiche_bot, bot_modules)
 
     assert _row(db, row["id"])["status"] == "stopped"
+    assert channel.sent == []
+
+
+async def test_ping_stopped_after_fetch_is_not_sent(metiche_bot, bot_modules, db, monkeypatch):
+    # Bug #384: !mquiet/!mstopday finished after the tick fetched the row but before it was sent.
+    session = _session(bot_modules, "Heaven", last_activity=(DEFAULT_NOW - timedelta(minutes=30)).isoformat())
+    row = _schedule(db, "Heaven", HEAVEN_ID)
+    channel = _channel(metiche_bot, monkeypatch)
+    metichebot = bot_modules["metichebot"]
+    db.table("metiche_ping_schedules").update(
+        {"status": "stopped", "is_on": False}
+    ).eq("id", row["id"]).execute()
+    monkeypatch.setattr(metichebot, "fetch_due_pings", lambda now: [row])
+
+    await _tick(metiche_bot, bot_modules)
+
+    after = _row(db, row["id"])
+    assert after["status"] == "stopped"
+    assert after["is_on"] is False
+    assert channel.sent == []
+    assert session.awaiting_checkin_response is False
+
+
+async def test_ping_rearmed_after_fetch_is_not_sent_early(metiche_bot, bot_modules, db, monkeypatch):
+    # Bug #384: a !mping re-armed the row after the fetch; the fresh schedule keeps its own next_ping_at.
+    _session(bot_modules, "Heaven", last_activity=(DEFAULT_NOW - timedelta(minutes=30)).isoformat())
+    row = _schedule(db, "Heaven", HEAVEN_ID)
+    channel = _channel(metiche_bot, monkeypatch)
+    metichebot = bot_modules["metichebot"]
+    rearmed = db.table("metiche_ping_schedules").update(
+        {"next_ping_at": (DEFAULT_NOW + timedelta(minutes=15)).isoformat()}
+    ).eq("id", row["id"]).execute().data[0]
+    monkeypatch.setattr(metichebot, "fetch_due_pings", lambda now: [row])
+
+    await _tick(metiche_bot, bot_modules)
+
+    assert _row(db, row["id"])["next_ping_at"] == rearmed["next_ping_at"]
     assert channel.sent == []
 
 
