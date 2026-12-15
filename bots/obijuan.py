@@ -17,7 +17,7 @@ Expected integration:
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from typing import Any, Dict, List, Optional, cast
 
 import discord
@@ -167,8 +167,8 @@ class Quest:
     job_summary: Optional[str] = None
     accepted_by_user_id: Optional[int] = None
     accepted_by_name: Optional[str] = None
-    created_at: str = now_iso()
-    updated_at: str = now_iso()
+    created_at: str = field(default_factory=now_iso)
+    updated_at: str = field(default_factory=now_iso)
 
 
 # -----------------------------------------------------------------------------
@@ -555,26 +555,26 @@ class ObiJuan(commands.Cog):
         await ctx.send(
             "🧭 **ObiJuan Ryobi Commands**\n\n"
             "**Quest Flow**\n"
-            "`!oquestcreate <quest_id> \"Customer Name\" <title>` — create a quest\n"
+            "`!questcreate <quest_id> \"Customer Name\" <title>` — create a quest\n"
             "`!oaccept <quest_id> <price>` — accept a quest at your own bid price\n"
             "`!opayout <quest_id> <worker> <amount> [notes]` — record final subcontract payout\n"
             "`!oownertime <quest_id> <days> [notes]` — save owner time without costing it\n"
             "`!olabor <quest_id>` — show accepted quest prices, payouts, and owner time\n"
-            "`!oquestinfo <quest_id>` — show quest status\n"
-            "`!osetquest <quest_id> <field> <value>` — update location, budget, willingness, summary, or status\n\n"
+            "`!questinfo <quest_id>` — show quest status\n"
+            "`!setquest <quest_id> <field> <value>` — update location, budget, willingness, summary, or status\n\n"
             "**Site Visit / Notes**\n"
-            "`!ositevisit <quest_id>` — start site visit prompts\n"
-            "`!onote <quest_id> <type> <note>` — add structured quest note\n"
-            "`!omaterials <quest_id> <materials note>` — log material notes / Guardabot placeholder\n"
-            "`!oupdate <quest_id> <update>` — add field progress update\n\n"
+            "`!sitevisit <quest_id>` — start site visit prompts\n"
+            "`!note <quest_id> <type> <note>` — add structured quest note\n"
+            "`!materials <quest_id> [materials note]` — log material notes / Guardabot placeholder\n"
+            "`!update <quest_id> <update>` — add field progress update\n\n"
             "**Estimates**\n"
-            "`!oestimate <quest_id>` — generate estimate prep using Crudobot WTP pricing intelligence\n\n"
+            "`!oestimate <job description>` — generate estimate prep using Crudobot WTP pricing intelligence\n\n"
             "**Timecards**\n"
             "`!oclockin <customer> <project>` — clock in\n"
             "`!oclockout` — clock out\n\n"
             "**Closeout**\n"
             "`!questdone <quest_id>` — mark work complete pending invoice\n"
-            "`!opaid<quest_id>` — mark quest paid and closed"
+            "`!paid <quest_id>` — mark quest paid and closed"
         )
 
     @commands.command(name="oclockin")
@@ -626,7 +626,7 @@ class ObiJuan(commands.Cog):
         Create a quest opportunity.
 
         Example:
-        !oquestcreate kellie-mays "Kellie Mays" Deck stabilization and estimate visit
+        !questcreate kellie-mays "Kellie Mays" Deck stabilization and estimate visit
         """
         quest_id = slugify(quest_id)
         quest = Quest(
@@ -642,7 +642,7 @@ class ObiJuan(commands.Cog):
             f"**Customer:** {quest.customer_name}\n"
             f"**Title:** {quest.title}\n"
             f"**Status:** open\n\n"
-            f"Use `!oaccept {quest_id}` to claim it."
+            f"Use `!oaccept {quest_id} <price>` to claim it at your bid."
         )
 
     @commands.command(name="accept", aliases=["oaccept"])
@@ -714,9 +714,9 @@ class ObiJuan(commands.Cog):
         Update simple quest fields.
 
         Examples:
-        !osetquest kellie-mays location 123 Main St
-        !osetquest kellie-mays customer_budget around 1200 if safety issue
-        !osetquest kellie-mays customer_willingness willing to phase work
+        !setquest kellie-mays location 123 Main St
+        !setquest kellie-mays customer_budget around 1200 if safety issue
+        !setquest kellie-mays customer_willingness willing to phase work
         """
         allowed = {"location", "customer_budget", "customer_willingness", "job_summary", "status"}
         field = field.strip().lower()
@@ -735,7 +735,7 @@ class ObiJuan(commands.Cog):
     async def sitevisit(self, ctx: commands.Context, quest_id: str) -> None:
         """
         Start the site visit interview prompt.
-        This does not collect answers automatically yet; use !onote after each observation.
+        This does not collect answers automatically yet; use !note after each observation.
         """
         quest = await get_quest(quest_id)
         if not quest:
@@ -751,7 +751,7 @@ class ObiJuan(commands.Cog):
 
         await ctx.send(
             f"🧭 **ObiJuan Site Visit Mode: `{slugify(quest_id)}`**\n\n"
-            "Answer these as you walk the job. Use `!onote kellie-mays <type> <note>` when useful.\n\n"
+            "Answer these as you walk the job. Use `!note kellie-mays <type> <note>` when useful.\n\n"
             "**Customer / Budget**\n"
             "1. What did the customer say they want done?\n"
             "2. What did they say about budget or willingness to pay?\n"
@@ -776,9 +776,9 @@ class ObiJuan(commands.Cog):
         Add a structured note to a quest.
 
         Examples:
-        !onote kellie-mays budget customer said she can phase work if needed
-        !onote kellie-mays materials likely needs joist hangers and exterior screws
-        !onote kellie-mays risk hidden rot under deck boards
+        !note kellie-mays budget customer said she can phase work if needed
+        !note kellie-mays materials likely needs joist hangers and exterior screws
+        !note kellie-mays risk hidden rot under deck boards
         """
         quest = await get_quest(quest_id)
         if not quest:
@@ -794,7 +794,7 @@ class ObiJuan(commands.Cog):
         Add a progress update from the field or subcontractor.
 
         Example:
-        !oupdate kellie-mays demo complete, found rot on two joists, sending photos
+        !update kellie-mays demo complete, found rot on two joists, sending photos
         """
         quest = await get_quest(quest_id)
         if not quest:
@@ -810,7 +810,7 @@ class ObiJuan(commands.Cog):
         Add material notes and ask Guardabot for material memory placeholder.
 
         Example:
-        !omaterials kellie-mays 2x6 joists, joist hangers, deck screws, exterior stain
+        !materials kellie-mays 2x6 joists, joist hangers, deck screws, exterior stain
         """
         quest = await get_quest(quest_id)
         if not quest:
