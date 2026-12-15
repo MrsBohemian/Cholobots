@@ -375,3 +375,28 @@ async def test_close_reason_on_linked_lead_lands_on_card(chismebot, chisme_bot, 
     assert [(n["note_type"], n["note_text"]) for n in notes] == [
         ("lead", "Lead closed: Not responding / went cold"),
     ]
+
+
+async def test_close_retry_after_failed_close_does_not_duplicate_reason(chismebot, chisme_bot, ctx, say, db, factories, monkeypatch):
+    card = factories.chisme_contact("Chisme Probe Lima")
+    lead = factories.chisme_lead(raw_notes="tile backsplash, hired someone", status="unprocessed", contact_id=card["id"])
+    await _open_lead_menu(chisme_bot, ctx, say, lead)
+    await say("8")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("close failed")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(chismebot, "close_lead_with_reason", boom)
+        failed = await say("5")
+    assert "reason is saved, but the lead is still in the inbox" in failed
+    assert _rows(db, "chisme_leads", id=lead["id"])[0]["status"] == "unprocessed"
+
+    reply = await say("5")
+
+    assert "Lead removed from the inbox" in reply
+    row = _rows(db, "chisme_leads", id=lead["id"])[0]
+    assert row["status"] == "closed"
+    assert row["raw_notes"].count("Lead closed: Already handled elsewhere") == 1
+    notes = _rows(db, "chisme_notes", contact_id=card["id"])
+    assert [n["note_text"] for n in notes] == ["Lead closed: Already handled elsewhere"]

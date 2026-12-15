@@ -906,6 +906,15 @@ async def record_lead_note_in_session(channel: Messageable, lead: Row, note: str
     return True
 
 
+def close_lead_with_reason(lead_id: object, reason: str) -> None:
+    supabase.table("chisme_leads").update({
+        "status": "closed",
+        "next_action": f"Closed: {reason}"[:500],
+        "callback_date": None,
+        "updated_at": now_iso(),
+    }).eq("id", lead_id).execute()
+
+
 def lead_preview(lead: Row, limit: int = 120) -> str:
     raw = (lead.get("raw_notes") or "").strip()
     if not raw:
@@ -1834,22 +1843,26 @@ def register_chisme(bot: commands.Bot) -> None:
                 processing_session["step"]="lead_menu"
                 await message.channel.send("📝 Note added."); await send_long(message.channel,await asyncio.to_thread(fresh_lead_menu_text, lead)); return
 
-            if step == "close_reason":
-                reason_map={"1":"Not responding / went cold","2":"Customer no longer interested","3":"Not a fit for Handley Man","4":"Duplicate","5":"Already handled elsewhere"}
-                if content == "6": processing_session["step"]="close_custom_reason"; await message.channel.send("What is the reason?"); return
-                reason=reason_map.get(content)
-                if not reason: await message.channel.send("Reply with 1, 2, 3, 4, 5, or 6."); return
-                if not await record_lead_note_in_session(message.channel, lead, reason, "Lead closed", message.author):
+            if step in ("close_reason", "close_custom_reason"):
+                if step == "close_reason":
+                    reason_map={"1":"Not responding / went cold","2":"Customer no longer interested","3":"Not a fit for Handley Man","4":"Duplicate","5":"Already handled elsewhere"}
+                    if content == "6": processing_session["step"]="close_custom_reason"; await message.channel.send("What is the reason?"); return
+                    reason=reason_map.get(content)
+                    if not reason: await message.channel.send("Reply with 1, 2, 3, 4, 5, or 6."); return
+                else:
+                    reason=content.strip()[:500] or "Other"
+                # A resend after the close itself failed must not write the reason to the lead and card again, so the
+                # close failure is handled here: the listener guard would roll the session back and drop the marker.
+                if processing_session.get("close_note_saved") != reason:
+                    if not await record_lead_note_in_session(message.channel, lead, reason, "Lead closed", message.author):
+                        return
+                    processing_session["close_note_saved"] = reason
+                try:
+                    await asyncio.to_thread(close_lead_with_reason, lead["id"], reason)
+                except Exception as exc:
+                    print(f"[chismebot] closing lead {lead.get('id')} failed: {exc}")
+                    await message.channel.send("🧹 Ojo: the reason is saved, but the lead is still in the inbox. Send the same reason again to retry.")
                     return
-                supabase.table("chisme_leads").update({"status":"closed","next_action":f"Closed: {reason}","callback_date":None,"updated_at":now_iso()}).eq("id",lead["id"]).execute()
-                lead_processing_sessions.pop(message.author.id,None)
-                await message.channel.send(f"🧹 Lead removed from the inbox.\nReason: **{reason}**"); return
-
-            if step == "close_custom_reason":
-                reason=content.strip()[:500] or "Other"
-                if not await record_lead_note_in_session(message.channel, lead, reason, "Lead closed", message.author):
-                    return
-                supabase.table("chisme_leads").update({"status":"closed","next_action":f"Closed: {reason}"[:500],"callback_date":None,"updated_at":now_iso()}).eq("id",lead["id"]).execute()
                 lead_processing_sessions.pop(message.author.id,None)
                 await message.channel.send(f"🧹 Lead removed from the inbox.\nReason: **{reason}**"); return
 
