@@ -48,7 +48,7 @@ lead_processing_sessions: Dict[int, Session] = {}
 CAPTURE_IDLE_SECONDS = 60 * 60
 
 # The Supabase calls run in worker threads, and lead promotion is a read-then-insert with no unique
-# constraint behind it, so concurrent callers in this process are serialized here (ensure_journal has its own lock).
+# constraint behind it, so concurrent callers in this process are serialized here.
 _promotion_lock = threading.Lock()
 # (lead id, label, note) of customer-card notes written whose lead-side write has not succeeded yet, so a retry
 # does not add the same card note twice.
@@ -272,32 +272,35 @@ def format_match_list(matches: List[Row]) -> str:
 # Journal helpers
 # ------------------------------------------------------------
 
-# ensure_journal is select-then-insert and chisme_journals has no unique constraint on
-# contact_id. Handlers called it on the event loop, where nothing interleaves; crudobot's
-# follow-up save and the Lead Inbox flow run it in worker threads, so the lookup and insert are serialised.
-_journal_lock = threading.Lock()
+def _journal_for(contact_id: Any) -> Optional[Row]:
+    existing = response_rows(
+        supabase.table("chisme_journals")
+        .select("*")
+        .eq("contact_id", contact_id)
+        .limit(1)
+        .execute()
+    )
+    return existing[0] if existing else None
 
 
 def ensure_journal(contact_id: Any) -> Optional[Row]:
-    with _journal_lock:
-        existing = response_rows(
-            supabase.table("chisme_journals")
-            .select("*")
-            .eq("contact_id", contact_id)
-            .limit(1)
-            .execute()
-        )
+    existing = _journal_for(contact_id)
+    if existing:
+        return existing
 
-        if existing:
-            return existing[0]
-
+    try:
         rows = response_rows(
             supabase.table("chisme_journals")
             .insert({"contact_id": contact_id})
             .execute()
         )
+    except APIError as exc:
+        # Another writer created this contact's journal after the lookup (unique contact_id, bug #378).
+        if exc.code != "23505":
+            raise
+        return _journal_for(contact_id)
 
-        return rows[0] if rows else None
+    return rows[0] if rows else None
 
 
 def get_journal(contact_id: Any, limit: int = 10) -> Tuple[Optional[Row], List[Row]]:
