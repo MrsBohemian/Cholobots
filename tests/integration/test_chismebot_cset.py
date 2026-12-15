@@ -79,5 +79,23 @@ async def test_cset_short_phone_is_found_again_by_its_digits(chismebot, chisme_b
     assert [(r["id"], r["email"]) for r in rows] == [(card["id"], "short@example.test")]
 
 
+async def test_cset_number_only_lookup_creates_a_card_that_keeps_the_number(chismebot, chisme_bot, ctx, db):
+    await cset_cmd(chisme_bot)(ctx, raw="555-0180 | email: first@example.test")
+    [card] = db.table("chisme_contacts").select("*").eq("name", "555-0180").execute().data
+    assert card["phone"] == "5550180"
+
+    await cset_cmd(chisme_bot)(ctx, raw="(555) 0180 | address: 1 Probe St")
+
+    rows = db.table("chisme_contacts").select("*").eq("phone", "5550180").execute().data
+    assert [(r["id"], r["address"]) for r in rows] == [(card["id"], "1 Probe St")]
+
+
+def test_find_contacts_short_number_is_a_name_lookup(chismebot, factories):
+    factories.chisme_contact("Cset Probe Digits", phone="2105550181")
+    unit = factories.chisme_contact("Cset Probe Unit 55")
+
+    assert [c["id"] for c in chismebot.find_contacts("55")] == [unit["id"]]
+
+
 def cset_cmd(bot):
     return bot.get_command("cset").callback

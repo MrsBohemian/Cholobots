@@ -91,6 +91,15 @@ def normalize_phone(text: Optional[str]) -> Optional[str]:
     return phone_digits(text) or re.sub(r"\D", "", text or "") or None
 
 
+def lookup_phone(text: Optional[str]) -> Optional[str]:
+    """The phone in a lookup; a lookup that is only a number keeps all its digits, as normalize_phone stores it.
+    Under 7 digits is too short to match phones by substring, so it stays a name lookup."""
+    digits = re.sub(r"\D", "", text or "")
+    if len(digits) >= 7 and re.fullmatch(r"[\d\s().+-]+", (text or "").strip()):
+        return normalize_phone(text)
+    return phone_digits(text)
+
+
 def ilike_literal(text: str) -> str:
     """Escape LIKE wildcards so a lookup's % and _ match themselves."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -215,10 +224,7 @@ def find_contacts(lookup: Optional[str], limit: int = 5) -> List[Row]:
     if not lookup:
         return []
 
-    phone = phone_digits(lookup)
-    if not phone and re.fullmatch(r"[\d\s().+-]+", lookup):
-        # A lookup that is only a number reaches the cards normalize_phone stored with all its digits.
-        phone = normalize_phone(lookup)
+    phone = lookup_phone(lookup)
 
     if phone:
         rows = response_rows(
@@ -243,7 +249,7 @@ def find_contacts(lookup: Optional[str], limit: int = 5) -> List[Row]:
 # Returns the row, or None if PostgREST returned none. No return annotation: callers dereference it unchecked,
 # and that path is unreachable (see story #209).
 def create_contact_stub(label: str, raw_note: str = ""):
-    phone = phone_digits(label) or phone_digits(raw_note)
+    phone = lookup_phone(label) or phone_digits(raw_note)
     name = label.strip() or phone or "Unknown customer"
 
     rows = response_rows(
