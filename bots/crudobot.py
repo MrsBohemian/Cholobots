@@ -1081,47 +1081,56 @@ def _payment_fields(amount_collected: Any, invoice_amount: Any, paid_at: Any) ->
     return {"closeout_status": status, "paid_at": None}
 
 
-def save_invoice_sent(project: Dict[str, Any], invoice_amount: float):
-    payload: Dict[str, Any] = {
-        "invoice_amount": float(invoice_amount),
-        "invoice_sent_at": now_iso(),
-        "updated_at": now_iso(),
-    }
-    payload.update(_payment_fields(project.get("amount_collected"), invoice_amount, project.get("paid_at")))
-    return (
-        supabase.table("crudo_projects")
-        .update(payload)
-        .eq("id", project["id"])
-        .execute()
-    )
-
-
 def _where_unchanged(query: Any, column: str, value: Any) -> Any:
     return query.is_(column, "null") if value is None else query.eq(column, value)
 
 
-def save_payment(project: Dict[str, Any], amount: float, attempts: int = 3) -> float:
-    """Adds one payment to what was already collected and returns the new running total (bug #373).
+def _save_payment_fields(project: Dict[str, Any], build_payload: Callable[[Dict[str, Any]], Dict[str, Any]],
+                         attempts: int = 3) -> Dict[str, Any]:
+    """Writes `build_payload(row)` only while the row's collected and invoice amounts are the ones it read.
 
-    The update only lands if the collected and invoice amounts are still the ones it read, so a payment
-    recorded at the same time from another closeout is re-read and added to, never overwritten."""
+    A payment or invoice recorded at the same time from another closeout makes it re-read the row and
+    build the payload again, so neither is overwritten and the status matches the amounts. Returns the
+    saved row."""
     row = project
     for _ in range(attempts):
-        total = round(money(row.get("amount_collected") or 0) + float(amount), 2)
-        payload: Dict[str, Any] = {"amount_collected": total, "updated_at": now_iso()}
-        payload.update(_payment_fields(total, row.get("invoice_amount"), row.get("paid_at")))
-        query = supabase.table("crudo_projects").update(payload).eq("id", project["id"])
+        query = supabase.table("crudo_projects").update(build_payload(row)).eq("id", project["id"])
         query = _where_unchanged(query, "amount_collected", row.get("amount_collected"))
         query = _where_unchanged(query, "invoice_amount", row.get("invoice_amount"))
-        if sb_rows(query.execute()):
-            return total
+        saved = sb_rows(query.execute())
+        if saved:
+            return saved[0]
         fresh = sb_rows(
             supabase.table("crudo_projects").select("*").eq("id", project["id"]).limit(1).execute()
         )
         if not fresh:
             raise RuntimeError("Crudobot project not found.")
         row = fresh[0]
-    raise RuntimeError("The project's payment changed while saving; check the total and try again.")
+    raise RuntimeError("The project's payment changed while saving; check the totals and try again.")
+
+
+def save_invoice_sent(project: Dict[str, Any], invoice_amount: float) -> Dict[str, Any]:
+    def build(row: Dict[str, Any]) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "invoice_amount": float(invoice_amount),
+            "invoice_sent_at": now_iso(),
+            "updated_at": now_iso(),
+        }
+        payload.update(_payment_fields(row.get("amount_collected"), invoice_amount, row.get("paid_at")))
+        return payload
+
+    return _save_payment_fields(project, build)
+
+
+def save_payment(project: Dict[str, Any], amount: float) -> Dict[str, Any]:
+    """Adds one payment to what was already collected (bug #373) and returns the saved row."""
+    def build(row: Dict[str, Any]) -> Dict[str, Any]:
+        total = round(money(row.get("amount_collected") or 0) + float(amount), 2)
+        payload: Dict[str, Any] = {"amount_collected": total, "updated_at": now_iso()}
+        payload.update(_payment_fields(total, row.get("invoice_amount"), row.get("paid_at")))
+        return payload
+
+    return _save_payment_fields(project, build)
 
 
 def save_customer_followup(project: Dict[str, Any], notes: str) -> None:
@@ -1249,7 +1258,7 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 await ctx.send("No invoice saved.")
                 continue
             try:
-                save_invoice_sent(project, amount)
+                await asyncio.to_thread(save_invoice_sent, project, amount)
             except Exception as exc:
                 await ctx.send(f"Could not save the invoice: `{type(exc).__name__}: {exc}`")
                 continue
@@ -1267,14 +1276,15 @@ async def closeout_workspace(ctx: commands.Context, bot: commands.Bot,
                 await ctx.send("No payment saved.")
                 continue
             try:
-                total = save_payment(project, amount)
+                saved = await asyncio.to_thread(save_payment, project, amount)
             except Exception as exc:
                 await ctx.send(f"Could not save the payment: `{type(exc).__name__}: {exc}`")
                 continue
-            invoice = project.get("invoice_amount")
+            total = money(saved.get("amount_collected"))
+            invoice = saved.get("invoice_amount")
             if invoice is None:
                 balance = "No invoice recorded yet, so it stays payment pending."
-            elif total >= money(invoice):
+            elif saved.get("closeout_status") == "paid":
                 balance = f"Invoice of ${money(invoice):,.2f} is covered: job marked paid."
             else:
                 balance = f"${money(invoice) - total:,.2f} still owed on the ${money(invoice):,.2f} invoice."

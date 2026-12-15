@@ -498,9 +498,26 @@ async def test_closeout_payment_from_stale_snapshot_adds_to_the_newer_total(crud
     # Another closeout records $400 after this one read the project.
     db.table("crudo_projects").update({"amount_collected": 400}).eq("id", project["id"]).execute()
 
-    total = crudobot.save_payment(stale, 600)
+    saved = crudobot.save_payment(stale, 600)
 
-    assert total == 1000
+    assert float(saved["amount_collected"]) == 1000
     row = _project_row(db, project)
     assert float(row["amount_collected"]) == 1000
     assert row["closeout_status"] == "paid"
+
+
+async def test_closeout_invoice_from_stale_snapshot_sees_the_newer_payment(crudo_bot, factories, db):
+    from bots import crudobot
+
+    project = _finished_project(factories)
+    stale = _project_row(db, project)
+    # Another closeout records the full $1250 after this one read the project.
+    db.table("crudo_projects").update({"amount_collected": 1250}).eq("id", project["id"]).execute()
+
+    saved = crudobot.save_invoice_sent(stale, 1250)
+
+    assert saved["closeout_status"] == "paid"
+    row = _project_row(db, project)
+    assert float(row["invoice_amount"]) == 1250
+    assert row["closeout_status"] == "paid"
+    assert row["paid_at"] is not None
