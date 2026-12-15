@@ -294,15 +294,86 @@ async def test_capture_insert_retry_reuses_the_row(chismebot, db):
     assert rows[0]["id"] == session["lead_id"]
 
 
-async def test_link_retry_after_copy_without_link_does_not_duplicate(chismebot, db, factories):
+async def test_link_retry_after_copy_without_link_does_not_duplicate(chismebot, db, factories, monkeypatch):
     card = factories.chisme_contact("Chisme Probe Kilo")
     lead = factories.chisme_lead(raw_notes="shed door", status="unprocessed")
-    chismebot.add_note(card, "Lead notes:\nshed door", created_by="tester", note_type="lead")  # copied, link failed
+    with monkeypatch.context() as broken:
+        broken.setattr(chismebot, "now_iso", _fail_after_copy(chismebot))  # copied, then the link write fails
+        with pytest.raises(RuntimeError):
+            chismebot.link_lead_to_contact(lead, card)
 
     chismebot.link_lead_to_contact(lead, card)
 
     assert len(_rows(db, "chisme_notes", contact_id=card["id"])) == 1
     assert _rows(db, "chisme_leads", id=lead["id"])[0]["contact_id"] == card["id"]
+
+
+def _fail_after_copy(chismebot):
+    """A now_iso that works for add_note's contact update, then raises on the next write (bug #385)."""
+    calls = []
+    real = chismebot.now_iso
+
+    def now_iso():
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError("timeout")
+        return real()
+
+    return now_iso
+
+
+async def test_leads_with_identical_notes_each_copy_to_the_card(chismebot, db, factories):
+    card = factories.chisme_contact("Chisme Probe November")
+    first = factories.chisme_lead(raw_notes="fence repair", status="unprocessed")
+    second = factories.chisme_lead(raw_notes="fence repair", status="unprocessed")
+
+    chismebot.link_lead_to_contact(first, card)
+    chismebot.link_lead_to_contact(second, card)
+
+    notes = _rows(db, "chisme_notes", contact_id=card["id"], note_type="lead")
+    assert sorted(n["source_lead_id"] for n in notes) == sorted([first["id"], second["id"]])
+
+
+async def test_note_retry_after_restart_does_not_duplicate_card_note(chismebot, db, factories, monkeypatch):
+    card = factories.chisme_contact("Chisme Probe Oscar")
+    lead = factories.chisme_lead(raw_notes="gutter", status="unprocessed", contact_id=card["id"])
+    with monkeypatch.context() as broken:
+        def boom(*a, **k):
+            raise RuntimeError("timeout")
+        broken.setattr(chismebot, "append_lead_note", boom)
+        with pytest.raises(RuntimeError):
+            chismebot.record_lead_note(lead, "left voicemail", "Contact outcome")
+    monkeypatch.setattr(chismebot, "_card_notes_pending", set(), raising=False)  # the process restarted
+
+    chismebot.record_lead_note(lead, "left voicemail", "Contact outcome")
+
+    assert len(_rows(db, "chisme_notes", contact_id=card["id"], note_type="lead")) == 1
+
+
+async def test_note_retry_after_card_update_failed_does_not_duplicate_card_note(chismebot, db, factories, monkeypatch):
+    card = factories.chisme_contact("Chisme Probe Papa")
+    lead = factories.chisme_lead(raw_notes="soffit", status="unprocessed", contact_id=card["id"])
+    with monkeypatch.context() as broken:
+        def boom():
+            raise RuntimeError("timeout")
+        broken.setattr(chismebot, "now_iso", boom)  # the note lands, then add_note's contact update fails
+        with pytest.raises(RuntimeError):
+            chismebot.record_lead_note(lead, "quoted", "Contact outcome")
+
+    chismebot.record_lead_note(lead, "quoted", "Contact outcome")
+
+    assert len(_rows(db, "chisme_notes", contact_id=card["id"], note_type="lead")) == 1
+    assert "quoted" in _rows(db, "chisme_leads", id=lead["id"])[0]["raw_notes"]
+
+
+async def test_same_note_sent_again_after_it_saved_is_added_again(chismebot, db, factories):
+    card = factories.chisme_contact("Chisme Probe Quebec")
+    lead = factories.chisme_lead(raw_notes="siding", status="unprocessed", contact_id=card["id"])
+
+    chismebot.record_lead_note(lead, "no answer", "Contact outcome")
+    chismebot.record_lead_note(lead, "no answer", "Contact outcome")
+
+    assert len(_rows(db, "chisme_notes", contact_id=card["id"], note_type="lead")) == 2
 
 
 async def test_note_retry_after_lead_write_failed_does_not_duplicate_card_note(chismebot, db, factories, monkeypatch):
