@@ -1017,8 +1017,13 @@ def _promote_lead_to_opportunity_locked(lead: Optional[Row], label: str) -> Opti
         opp=existing[0]
         supabase.table("chisme_opportunities").update(payload).eq("id",opp["id"]).execute()
     else:
-        payload.update({"lead_id":lead["id"],"opportunity_name":lead_opportunity_name(lead,label),"pipeline_stage":"New Opportunity","temperature":50})
-        rows=response_rows(supabase.table("chisme_opportunities").insert(payload).execute())
+        try:
+            rows=response_rows(supabase.table("chisme_opportunities").insert({**payload,"lead_id":lead["id"],"opportunity_name":lead_opportunity_name(lead,label),"pipeline_stage":"New Opportunity","temperature":50}).execute())
+        except APIError as exc:
+            # Another writer promoted this lead after the lookup (unique lead_id, bug #383).
+            if exc.code != "23505":
+                raise
+            rows=response_rows(supabase.table("chisme_opportunities").update(payload).eq("lead_id",lead["id"]).execute())
         if not rows:
             return None
         opp=rows[0]
