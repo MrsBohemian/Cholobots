@@ -112,8 +112,12 @@ case "$*" in
         if [[ -f "$MOCK_DIR/run_list_stderr.txt" ]]; then
             cat "$MOCK_DIR/run_list_stderr.txt" >&2
         fi
-        # Return all-passing runs by default, or custom if file exists
-        if [[ -f "$MOCK_DIR/runs.json" ]]; then
+        # Per-commit runs from runs_<sha>.json when present, else all-passing
+        # runs by default, or custom if runs.json exists
+        commit=$(sed -n 's/.*--commit \([^ ]*\).*/\1/p' <<<"$*")
+        if [[ -n "$commit" && -f "$MOCK_DIR/runs_${commit}.json" ]]; then
+            cat "$MOCK_DIR/runs_${commit}.json"
+        elif [[ -f "$MOCK_DIR/runs.json" ]]; then
             cat "$MOCK_DIR/runs.json"
         else
             echo '[{"name":"CI","status":"completed","conclusion":"success","createdAt":"2026-01-01T00:00:00Z"}]'
@@ -1022,6 +1026,53 @@ if [[ "$rc" -eq 1 && "$err" == *"--poll-interval requires a positive integer"* ]
     pass "--poll-interval 0 exits 1 with the positive-integer error"
 else
     fail "Expected exit 1 and a positive-integer error, got rc=$rc: $err"
+fi
+cleanup; MOCK_DIR=""
+
+# --- Test: --head-sha waits while GitHub still reports the old head (bug #261) ---
+info "Test: --head-sha stays pending while the PR head is the pre-push commit"
+setup_mock_gh
+write_threads_json '[]'
+OLD_SHA=0203967000000000000000000000000000000000
+NEW_SHA=ad0e337000000000000000000000000000000000
+echo "$OLD_SHA" > "$MOCK_DIR/head_shas.txt"
+echo '[{"name":"checks","status":"completed","conclusion":"success","createdAt":"2026-01-01T00:00:00Z"}]' > "$MOCK_DIR/runs_${OLD_SHA}.json"
+echo '[{"name":"checks","status":"in_progress","conclusion":null,"createdAt":"2026-01-02T00:00:00Z"}]' > "$MOCK_DIR/runs_${NEW_SHA}.json"
+output=$(PATH="$MOCK_DIR:$PATH" MOCK_DIR="$MOCK_DIR" \
+    timeout "$MONITOR_TEST_TIMEOUT" bash "$MONITOR_SCRIPT" 42 0 --poll-interval "$MONITOR_TEST_POLL_INTERVAL" --max-seconds "$MONITOR_TEST_MAX_SECONDS" --head-sha "$NEW_SHA" 2>/dev/null || true)
+if [[ "$output" == "PENDING" ]]; then
+    pass "Old head's green runs do not read as STABLE for the pushed commit"
+else
+    fail "Expected PENDING, got: $output"
+fi
+cleanup; MOCK_DIR=""
+
+# --- Test: --head-sha reads the pushed commit's runs once the head catches up (bug #261) ---
+info "Test: --head-sha reaches STABLE only on the pushed commit's completed runs"
+setup_mock_gh
+write_threads_json '[]'
+printf '%s\n%s\n%s\n' "$OLD_SHA" "$OLD_SHA" "$NEW_SHA" > "$MOCK_DIR/head_shas.txt"
+echo '[{"name":"checks","status":"completed","conclusion":"success","createdAt":"2026-01-01T00:00:00Z"}]' > "$MOCK_DIR/runs_${OLD_SHA}.json"
+echo '[{"name":"checks","status":"completed","conclusion":"success","createdAt":"2026-01-02T00:00:00Z"}]' > "$MOCK_DIR/runs_${NEW_SHA}.json"
+output=$(PATH="$MOCK_DIR:$PATH" MOCK_DIR="$MOCK_DIR" \
+    timeout "$MONITOR_TEST_TIMEOUT" bash "$MONITOR_SCRIPT" 42 0 --poll-interval "$MONITOR_TEST_POLL_INTERVAL" --head-sha "$NEW_SHA" 2>/dev/null || true)
+if [[ "$output" == "STABLE" ]] && ! grep -q -- "--commit $OLD_SHA" "$MOCK_DIR/gh_calls.log" \
+    && grep -q -- "--commit $NEW_SHA" "$MOCK_DIR/gh_calls.log"; then
+    pass "STABLE comes from the pushed commit's runs, never the old head's"
+else
+    fail "Expected STABLE from --commit $NEW_SHA only, got: $output; calls: $({ grep -- '--commit' "$MOCK_DIR/gh_calls.log" || true; } | tr '\n' ' ')"
+fi
+cleanup; MOCK_DIR=""
+
+# --- Test: --head-sha must be a full commit SHA (bug #261) ---
+info "Test: --head-sha rejects a value that is not a 40-character hex SHA"
+setup_mock_gh
+rc=0
+err=$(PATH="$MOCK_DIR:$PATH" MOCK_DIR="$MOCK_DIR" timeout "$MONITOR_TEST_TIMEOUT" bash "$MONITOR_SCRIPT" 42 0 --head-sha ad0e337 2>&1) || rc=$?
+if [[ "$rc" -eq 1 && "$err" == *"--head-sha requires a full 40-character commit SHA"* ]]; then
+    pass "Short --head-sha exits 1 with the full-SHA error"
+else
+    fail "Expected exit 1 and a full-SHA error, got rc=$rc: $err"
 fi
 cleanup; MOCK_DIR=""
 

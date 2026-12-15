@@ -962,10 +962,11 @@ class TestPreRebaseStabilityCheck:
             ("gh pr view 42 --json state -q .state", (0, "MERGED", "")),
             ("--json baseRefName", (0, "main", "")),
             ("monitor-pr-stability.sh", (0, "STABLE", "")),
+            ("git rev-parse upstream/feature/foo-42", (0, REMOTE_SHA, "")),
             ("git checkout feature/foo-42", (0, "", "")),
             ("git reset --hard upstream/", (0, "", "")),
             ("git merge-base --is-ancestor", (is_ancestor_rc, "", "")),
-            ("git rev-parse HEAD", (0, "abc123", "")),
+            ("git rev-parse HEAD", [(0, REMOTE_SHA, ""), (0, PUSHED_SHA, "")]),
             ("git rebase upstream/main", (0, "", "")),
             ("git diff --check", (0, "", "")),
             ("python -m py_compile", (0, "", "")),
@@ -981,13 +982,29 @@ class TestPreRebaseStabilityCheck:
 
     def test_pre_rebase_monitor_passes_zero_quiet_minutes(self, monkeypatch, tmp_path):
         monitor_calls = self._run_process_pr(monkeypatch, tmp_path, is_ancestor_rc=0)
-        assert monitor_calls[0].endswith(" 0 --poll-interval 30")
+        assert " 42 0 --poll-interval 30" in monitor_calls[0]
 
     def test_post_rebase_monitor_passes_zero_quiet_minutes(self, monkeypatch, tmp_path):
         monitor_calls = self._run_process_pr(monkeypatch, tmp_path, is_ancestor_rc=1)
         assert len(monitor_calls) == 2
-        assert monitor_calls[1].endswith(" 0")
-        assert not any(c.endswith(" 8") for c in monitor_calls)
+        assert " 42 0 " in monitor_calls[1]
+        assert not any(" 42 8" in c for c in monitor_calls)
+
+    def test_pre_rebase_monitor_waits_on_the_remote_branch_head(self, monkeypatch, tmp_path):
+        # Bug #261: the PR's headRefOid lags a push, so the monitor is told
+        # which commit the branch is actually on.
+        monitor_calls = self._run_process_pr(monkeypatch, tmp_path, is_ancestor_rc=0)
+        assert monitor_calls[0].endswith(f"--head-sha {REMOTE_SHA}")
+
+    def test_post_rebase_monitor_waits_on_the_pushed_commit(self, monkeypatch, tmp_path):
+        # Bug #261: right after the force-push GitHub still reports the old
+        # head and its green runs; the wait must be on the commit just pushed.
+        monitor_calls = self._run_process_pr(monkeypatch, tmp_path, is_ancestor_rc=1)
+        assert monitor_calls[1].endswith(f"--head-sha {PUSHED_SHA}")
+
+
+REMOTE_SHA = "0203967" + "0" * 33
+PUSHED_SHA = "ad0e337" + "0" * 33
 
 
 def _make_sm_for_process_pr(state_path, pr_num=42, branch="feature/foo-42", title="Fix #42 foo"):

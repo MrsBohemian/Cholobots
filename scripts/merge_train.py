@@ -1280,6 +1280,18 @@ def fail_pr_and_restore_children(sm, index, branch, target, error, status="faile
     return EXIT_OK
 
 
+def monitor_head_sha_arg(sha):
+    """The monitor's --head-sha option for a `git rev-parse` result, or "".
+
+    An empty or malformed result (a failed rev-parse) leaves the option out
+    rather than handing the monitor a value it rejects.
+    """
+    sha = (sha or "").strip()
+    if re.fullmatch(r"[0-9a-f]{40}", sha):
+        return f" --head-sha {sha}"
+    return ""
+
+
 def monitor_infrastructure_error(sm, index, pr_num, phase, stdout, stderr):
     """Handle monitor-pr-stability.sh exiting nonzero (auth, network, bad JSON).
 
@@ -1541,10 +1553,14 @@ def process_pr(sm, index, target, state_path):
             )
             return EXIT_OK
 
-    # Pre-rebase stability check: verify CI is passing before rebase
+    # Pre-rebase stability check: verify CI is passing before rebase. The
+    # branch tip just fetched is the commit to judge: GitHub's PR head lags a
+    # push, and its older head's green runs must not stand in for it (#261).
     log(f"Checking pre-rebase CI status for PR #{pr_num}...")
+    _, fetched_head, _ = run_cmd(f"git rev-parse {_q(f'{REMOTE}/{branch}')}", check=False)
     rc, stdout, stderr = run_cmd(
-        f"scripts/monitor-pr-stability.sh {pr_num} 0 --poll-interval 30",
+        f"scripts/monitor-pr-stability.sh {pr_num} 0 --poll-interval 30"
+        + monitor_head_sha_arg(fetched_head),
         check=False,
     )
     if rc != 0:
@@ -1745,10 +1761,14 @@ def process_pr(sm, index, target, state_path):
             sm.advance()
             return EXIT_OK
 
-        # 3f. Wait for CI to pass
+        # 3f. Wait for CI to pass on the commit just pushed. For a while after
+        # the push GitHub still reports the old head, whose runs are green, so
+        # without the SHA the wait returned at once and the merge ran with CI
+        # pending (#261).
         log(f"Waiting for CI on PR #{pr_num}...")
+        _, pushed_head, _ = run_cmd("git rev-parse HEAD", check=False)
         rc, stdout, stderr = run_cmd(
-            f"scripts/monitor-pr-stability.sh {pr_num} 0",
+            f"scripts/monitor-pr-stability.sh {pr_num} 0" + monitor_head_sha_arg(pushed_head),
             check=False,
         )
         if rc != 0:

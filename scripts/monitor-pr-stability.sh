@@ -5,11 +5,14 @@
 set -uo pipefail
 
 usage() {
-    echo "Usage: $0 <pr-number> <quiet-minutes> [--poll-interval <seconds>] [--max-seconds <seconds>]"
+    echo "Usage: $0 <pr-number> <quiet-minutes> [--poll-interval <seconds>] [--max-seconds <seconds>] [--head-sha <sha>]"
     echo ""
     echo "Polls a PR until checks fail, review comments appear, or stability is reached."
     echo "With --max-seconds, gives up waiting after that many seconds and prints PENDING"
     echo "so callers bounded by a command timeout can re-invoke instead of blocking."
+    echo "With --head-sha, waits until GitHub reports that commit as the PR head and"
+    echo "reads that commit's runs: a caller that just pushed passes the pushed SHA so"
+    echo "the previous head's green runs never read as STABLE (bug #261)."
     echo ""
     echo "Output (one line, machine-parseable):"
     echo "  STABLE                          — required checks complete, no unresolved non-advisory threads, and the quiet period (0 = immediate) has elapsed"
@@ -39,6 +42,7 @@ PR_NUMBER="$1"
 QUIET_MINUTES="$2"
 POLL_INTERVAL=60
 MAX_SECONDS=""
+HEAD_SHA=""
 
 # Validate numeric inputs
 if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -67,6 +71,15 @@ while [[ $# -gt 0 ]]; do
                 usage
             fi
             MAX_SECONDS="$2"
+            shift 2
+            ;;
+        --head-sha)
+            # Full SHA only: it is compared verbatim with the PR's headRefOid.
+            if [[ $# -lt 2 ]] || ! [[ "$2" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "Error: --head-sha requires a full 40-character commit SHA" >&2
+                usage
+            fi
+            HEAD_SHA="$2"
             shift 2
             ;;
         *)
@@ -166,6 +179,15 @@ while true; do
         echo "ERROR:gh pr view failed: ${pr_sha}"
         exit 1
     }
+
+    # Right after a push, GitHub keeps reporting the previous head for a while,
+    # and that head's runs are already green. Until the PR head is the commit
+    # the caller pushed, nothing read from the PR describes that commit, so
+    # keep waiting (bug #261).
+    if [[ -n "$HEAD_SHA" && "$pr_sha" != "$HEAD_SHA" ]]; then
+        stability_start=""
+        continue
+    fi
 
     # Check if PR has merge conflicts
     mergeable=$(env -u GH_TOKEN gh pr view "$PR_NUMBER" --json mergeable -q .mergeable --repo "$GH_REPO" 2>&1) || {
