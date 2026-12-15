@@ -7,7 +7,7 @@ import random
 import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, TypedDict, TypeVar
+from typing import Any, Callable, Dict, List, Literal, NotRequired, Optional, Tuple, TypedDict, TypeVar
 from urllib import request
 from urllib.parse import urlparse
 
@@ -35,6 +35,8 @@ class ReceiptSession(TypedDict):
     filename: str
     sha256: str
     created_at: datetime
+    # The local day the preview named for an undated receipt, so a SAVE after midnight keeps it.
+    fallback_date: NotRequired[date]
 
 
 receipt_parse_sessions: Dict[Tuple[int, int], ReceiptSession] = {}
@@ -390,7 +392,7 @@ def save_crudo_receipt(session: ReceiptSession) -> Tuple[Dict[str, Any], List[Di
         "project_id": project["id"],
         "transaction_type": parsed.get("transaction_type") or "purchase",
         "vendor": parsed.get("vendor") or "Unknown vendor",
-        "transaction_date": parsed.get("transaction_date") or local_today().isoformat(),
+        "transaction_date": parsed.get("transaction_date") or session.get("fallback_date", local_today()).isoformat(),
         "receipt_number": parsed.get("receipt_number"),
         "subtotal": parsed.get("subtotal") or 0,
         "tax": parsed.get("tax") or 0,
@@ -1873,6 +1875,7 @@ def register_crudo(bot: commands.Bot) -> None:
             return
 
         now = receipt_now()
+        fallback_date = local_today()
         prune_expired_receipt_sessions(receipt_parse_sessions, now)
         receipt_parse_sessions[receipt_session_key(ctx.channel.id, ctx.author.id)] = {
             "project": project,
@@ -1881,8 +1884,9 @@ def register_crudo(bot: commands.Bot) -> None:
             "filename": attachment.filename,
             "sha256": hashlib.sha256(file_bytes).hexdigest(),
             "created_at": now,
+            "fallback_date": fallback_date,
         }
-        preview = format_receipt_preview(project, customer_name, parsed, attachment.filename, local_today())
+        preview = format_receipt_preview(project, customer_name, parsed, attachment.filename, fallback_date)
         for start in range(0, len(preview), 1900):
             await ctx.send(preview[start:start + 1900])
 
