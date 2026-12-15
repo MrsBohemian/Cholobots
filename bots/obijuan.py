@@ -44,16 +44,19 @@ def response_rows(response: PostgrestAPIResponse) -> List[Row]:
     return cast(List[Row], response.data or [])
 
 def score_wtp_categories(rules: List[Row], text: str) -> Optional[Dict[str, Any]]:
-    """Best category for text: each keyword found as a whole word adds its priority (null counts as 1)."""
+    """Best category for text: each keyword found as a whole word adds its priority (null counts as 1).
+
+    Rules with a NULL or blank keyword or category are skipped.
+    """
     text = text.lower()
     scores: Dict[str, int] = {}
 
     for row in rules:
         keyword = (row.get("keyword") or "").strip().lower()
-        if not keyword or not re.search(rf"\b{re.escape(keyword)}\b", text):
+        category = row.get("category")
+        if not keyword or not category or not re.search(rf"\b{re.escape(keyword)}\b", text):
             continue
 
-        category = row["category"]
         priority = row.get("priority")
         scores[category] = scores.get(category, 0) + (1 if priority is None else priority)
 
@@ -67,6 +70,24 @@ def score_wtp_categories(rules: List[Row], text: str) -> Optional[Dict[str, Any]
         "score": scores[best_category]
     }
 
+
+def _money(value: Any) -> str:
+    return "n/a" if value is None else f"${value:.2f}"
+
+
+def format_wtp_summary(pricing: Row, score: int) -> str:
+    sample_size = pricing.get("sample_size")
+    sample_text = "n/a" if sample_size is None else f"{sample_size} jobs"
+
+    return (
+        f"CRUDOBOT PRICING INTELLIGENCE\n\n"
+        f"Category: {pricing['category']}\n"
+        f"Sample Size: {sample_text}\n"
+        f"Confidence Score: {score}\n\n"
+        f"Median Price: {_money(pricing.get('median_amount'))}\n"
+        f"Recommended Starting Quote: {_money(pricing.get('recommended_starting_price'))}\n"
+        f"Premium Range: {_money(pricing.get('recommended_premium_anchor'))}"
+    )
 
 async def find_wtp_category(text: str) -> Optional[Dict[str, Any]]:
     if supabase is None:
@@ -113,15 +134,7 @@ async def build_wtp_summary(text: str) -> Dict[str, Any]:
             "category": match["category"]
         }
 
-    summary = (
-        f"CRUDOBOT PRICING INTELLIGENCE\n\n"
-        f"Category: {pricing['category']}\n"
-        f"Sample Size: {pricing['sample_size']} jobs\n"
-        f"Confidence Score: {match['score']}\n\n"
-        f"Median Price: ${pricing['median_amount']:.2f}\n"
-        f"Recommended Starting Quote: ${pricing['recommended_starting_price']:.2f}\n"
-        f"Premium Range: ${pricing['recommended_premium_anchor']:.2f}"
-    )
+    summary = format_wtp_summary(pricing, match["score"])
 
     return {
         "summary": summary,
