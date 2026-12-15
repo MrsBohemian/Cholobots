@@ -113,21 +113,33 @@ const SUPABASE_ANON_KEY = "sb_publishable_SrGvJETp3Bpm9i9n1wGheQ_3Ni7FdIv";
 
 const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+// Dates and weeks follow the bot's timezone (Metichebot's LOCAL_TZ), not the phone's.
+const BOT_TIME_ZONE = "America/Chicago";
+
+function todayInBotTimeZone() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: BOT_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
+}
+
+function addDays(dateKey, days) {
+  const d = new Date(dateKey + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// Same as week_of_monday in bots/metichebot.py: the Monday that starts dateKey's week.
+function weekOf(dateKey) {
+  const weekday = new Date(dateKey + "T00:00:00Z").getUTCDay();
+  return addDays(dateKey, -((weekday + 6) % 7));
+}
+
 function getNextFourDates() {
-  const dates = [];
-  const today = new Date();
-
-  for (let i = 0; i < 4; i++) {
-    const d = new Date(today);
-    d.setDate(today.getDate() + i);
-    dates.push([
-      d.getFullYear(),
-      String(d.getMonth() + 1).padStart(2, "0"),
-      String(d.getDate()).padStart(2, "0")
-    ].join("-"));
-  }
-
-  return dates;
+  const today = todayInBotTimeZone();
+  return [0, 1, 2, 3].map(i => addDays(today, i));
 }
 
 function formatDayLabel(dateString) {
@@ -147,11 +159,9 @@ function normalizeTask(task) {
   return "";
 }
 
-function renderRow(rowId, personSchedule, colorClass) {
+function renderRow(rowId, dates, tasksFor, colorClass) {
   const row = document.getElementById(rowId);
   row.innerHTML = "";
-
-  const dates = getNextFourDates();
 
   dates.forEach(dateKey => {
     const card = document.createElement("div");
@@ -162,7 +172,7 @@ function renderRow(rowId, personSchedule, colorClass) {
     day.textContent = formatDayLabel(dateKey);
 
     const ul = document.createElement("ul");
-    const tasks = personSchedule?.[dateKey] || [];
+    const tasks = tasksFor(dateKey);
 
     if (tasks.length === 0) {
       const li = document.createElement("li");
@@ -190,19 +200,30 @@ async function loadSchedule() {
   const status = document.getElementById("status");
 
   try {
+    const dates = getNextFourDates();
+    // The bot saves each week's calendar under week_of (that week's Monday) and only
+    // with that week's dates, so read the snapshot of each shown day's own week.
+    const weeks = [...new Set(dates.map(weekOf))];
+
     const { data, error } = await supabaseClient
       .from("metiche_weekly")
-      .select("calendar_json, created_at")
-      .order("id", { ascending: false })
-      .limit(1)
-      .single();
+      .select("week_of, calendar_json, created_at")
+      .in("week_of", weeks)
+      .order("id", { ascending: false });
 
     if (error) throw error;
 
-    const calendar = data?.calendar_json || {};
+    // Newest snapshot of each week; a week with no snapshot yet shows its days as Open.
+    const latestByWeek = new Map();
+    (data || []).forEach(row => {
+      if (!latestByWeek.has(row.week_of)) latestByWeek.set(row.week_of, row);
+    });
 
-    renderRow("heaven-row", calendar.Heaven || {}, "heaven");
-    renderRow("daniel-row", calendar.Daniel || {}, "daniel");
+    const tasksFor = person => dateKey =>
+      latestByWeek.get(weekOf(dateKey))?.calendar_json?.[person]?.[dateKey] || [];
+
+    renderRow("heaven-row", dates, tasksFor("Heaven"), "heaven");
+    renderRow("daniel-row", dates, tasksFor("Daniel"), "daniel");
 
     status.textContent = "Live";
     status.className = "status";
