@@ -399,6 +399,7 @@ def save_crudo_receipt(session: ReceiptSession) -> Tuple[Dict[str, Any], List[Di
         "vendor": parsed.get("vendor") or "Unknown vendor",
         "transaction_date": parsed.get("transaction_date") or session.get("fallback_date", local_today()).isoformat(),
         "receipt_number": parsed.get("receipt_number"),
+        "file_sha256": session["sha256"],
         "subtotal": parsed.get("subtotal") or 0,
         "tax": parsed.get("tax") or 0,
         "total": parsed.get("total") or 0,
@@ -430,15 +431,15 @@ def save_crudo_receipt(session: ReceiptSession) -> Tuple[Dict[str, Any], List[Di
     return tx, item_rows
 
 
-def receipt_duplicate(project_id: str, parsed: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def receipt_duplicate(project_id: str, parsed: Dict[str, Any], sha256: str) -> Optional[Dict[str, Any]]:
+    """A saved transaction for this project with the same receipt number, or else the same file."""
     receipt_number = parsed.get("receipt_number")
-    if not receipt_number:
-        return None
+    column, value = ("receipt_number", receipt_number) if receipt_number else ("file_sha256", sha256)
     rows = sb_rows(
         supabase.table("crudo_material_transactions")
         .select("id,vendor,total,transaction_type,receipt_number")
         .eq("project_id", project_id)
-        .eq("receipt_number", receipt_number)
+        .eq(column, value)
         .limit(1)
         .execute()
     )
@@ -1942,16 +1943,21 @@ def register_crudo(bot: commands.Bot) -> None:
         )
         try:
             file_bytes = await attachment.read()
+            file_sha256 = hashlib.sha256(file_bytes).hexdigest()
             parsed = await asyncio.to_thread(
                 parse_receipt_with_openai,
                 attachment.filename,
                 content_type,
                 file_bytes,
             )
-            duplicate = receipt_duplicate(project["id"], parsed)
+            duplicate = receipt_duplicate(project["id"], parsed, file_sha256)
             if duplicate:
+                which = (
+                    f"Receipt `{duplicate.get('receipt_number')}`" if parsed.get("receipt_number")
+                    else "This same receipt file"
+                )
                 await ctx.send(
-                    f"⚠️ Receipt `{duplicate.get('receipt_number')}` is already saved to this project "
+                    f"⚠️ {which} is already saved to this project "
                     f"as a {duplicate.get('transaction_type')} from {duplicate.get('vendor')} "
                     f"(${float(duplicate.get('total') or 0):,.2f})."
                 )
@@ -1974,7 +1980,7 @@ def register_crudo(bot: commands.Bot) -> None:
             "customer_name": customer_name,
             "parsed": parsed,
             "filename": attachment.filename,
-            "sha256": hashlib.sha256(file_bytes).hexdigest(),
+            "sha256": file_sha256,
             "created_at": now,
             "fallback_date": fallback_date,
         }
