@@ -1096,13 +1096,32 @@ def save_invoice_sent(project: Dict[str, Any], invoice_amount: float):
     )
 
 
-def save_payment(project: Dict[str, Any], amount: float) -> float:
-    """Adds one payment to what was already collected and returns the new running total (bug #373)."""
-    total = round(money(project.get("amount_collected") or 0) + float(amount), 2)
-    payload: Dict[str, Any] = {"amount_collected": total, "updated_at": now_iso()}
-    payload.update(_payment_fields(total, project.get("invoice_amount"), project.get("paid_at")))
-    supabase.table("crudo_projects").update(payload).eq("id", project["id"]).execute()
-    return total
+def _where_unchanged(query: Any, column: str, value: Any) -> Any:
+    return query.is_(column, "null") if value is None else query.eq(column, value)
+
+
+def save_payment(project: Dict[str, Any], amount: float, attempts: int = 3) -> float:
+    """Adds one payment to what was already collected and returns the new running total (bug #373).
+
+    The update only lands if the collected and invoice amounts are still the ones it read, so a payment
+    recorded at the same time from another closeout is re-read and added to, never overwritten."""
+    row = project
+    for _ in range(attempts):
+        total = round(money(row.get("amount_collected") or 0) + float(amount), 2)
+        payload: Dict[str, Any] = {"amount_collected": total, "updated_at": now_iso()}
+        payload.update(_payment_fields(total, row.get("invoice_amount"), row.get("paid_at")))
+        query = supabase.table("crudo_projects").update(payload).eq("id", project["id"])
+        query = _where_unchanged(query, "amount_collected", row.get("amount_collected"))
+        query = _where_unchanged(query, "invoice_amount", row.get("invoice_amount"))
+        if sb_rows(query.execute()):
+            return total
+        fresh = sb_rows(
+            supabase.table("crudo_projects").select("*").eq("id", project["id"]).limit(1).execute()
+        )
+        if not fresh:
+            raise RuntimeError("Crudobot project not found.")
+        row = fresh[0]
+    raise RuntimeError("The project's payment changed while saving; check the total and try again.")
 
 
 def save_customer_followup(project: Dict[str, Any], notes: str) -> None:

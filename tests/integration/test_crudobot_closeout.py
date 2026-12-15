@@ -487,3 +487,20 @@ async def test_crudoclose_reclosing_completed_job_leaves_oven_row_alone(
     assert len(_oven_rows(db, contact)) == 1
     assert "left the Oven" not in ctx.sent_text
     assert "already closed" in ctx.sent_text
+
+
+async def test_closeout_payment_from_stale_snapshot_adds_to_the_newer_total(crudo_bot, factories, db):
+    from bots import crudobot
+
+    project = _finished_project(factories)
+    db.table("crudo_projects").update({"invoice_amount": 1000}).eq("id", project["id"]).execute()
+    stale = _project_row(db, project)
+    # Another closeout records $400 after this one read the project.
+    db.table("crudo_projects").update({"amount_collected": 400}).eq("id", project["id"]).execute()
+
+    total = crudobot.save_payment(stale, 600)
+
+    assert total == 1000
+    row = _project_row(db, project)
+    assert float(row["amount_collected"]) == 1000
+    assert row["closeout_status"] == "paid"
