@@ -23,7 +23,7 @@ PRIMARY RESPONSIBILITIES
 - Financial execution objective management (!mengine)
 - Goal and schedule management (!mgoals, !mschedule)
 - Daily task structuring (!mtoday)
-- Morning activation and routines (!mwakeup, !mroutine)
+- Morning activation (!mwakeup)
 - Persistent reminder/ping scheduling
 - Task accounting and time-session tracking
 - Calendar synchronization with the Command Center
@@ -3436,7 +3436,7 @@ def register_metiche(bot: commands.Bot):
     
             "Metichebot helps structure:\n"
             "• planning\n"
-            "• routines\n"
+            "• wakeups\n"
             "• scheduling\n"
             "• priorities\n"
             "• operational flow\n"
@@ -3448,21 +3448,26 @@ def register_metiche(bot: commands.Bot):
             "`!mengine` — save the current financial gap and execution objective\n"
             "`!mplan` — show the current financial objective and Handley Man schedule\n"
             "`!mschedule` — add/change/replace weekly schedule\n"
-            "`!mgoals` — save quarterly and yearly goals\n\n"
+            "`!mgoals` — save quarterly and yearly goals\n"
+            "`!mtasks Customer Name` — show or start a customer's project task list\n\n"
     
             "**Daily Operations**\n"
             "`!mbraindump` — dump the messy pile and sort it\n"
             "`!mtoday` — start today's work session\n"
             "`!mshow` — show today's task list\n"
+            "`!mdone clean kitchen` — finish a task from today's session\n"
+            "`!mimportant` — show your Important list (`today 1,3`, `done 2`, `hold 4`, `open 4`, `remove 3`)\n"
             "`!mstopday` — stop today's work session\n"
-            "`!mquiet` — stop your Que Onda pings in this channel (`!mquiet all` for everyone)\n\n"
+            "`!mquiet` — stop your Que Onda pings in this channel (`!mquiet all` for everyone)\n"
+            "`!mdice Person what they said` — log what someone said, then tell me why they said it\n"
+            "`!mwhoami` — show your Discord ID and the person it maps to\n\n"
     
-            "**Routines & Wakeups**\n"
-            "`!mroutine` — view or edit routines\n"
+            "**Wakeups & Pings**\n"
             "`!mwakeup` — schedule a wakeup sequence\n"
             "`!mping 37` — save a default Que Onda ping interval\n"
-            "`!mping off` — disable default Que Onda pings\n\n"
-    
+            "`!mping off` — disable default Que Onda pings"
+        )
+        await ctx.send(
             "**During an active `!mtoday` session**\n"
             "Type these WITHOUT `!`:\n\n"
     
@@ -3482,8 +3487,8 @@ def register_metiche(bot: commands.Bot):
     
             "`drift youtube rabbit hole` — log drift without shame\n\n"
     
-            "`ping 30` — temporary Que Onda pings for this session\n"
-            "`ping none` — stop session pings\n\n"
+            "`ping 30` — Que Onda pings every 30 minutes in this channel, saved as your ping schedule (not just this session)\n"
+            "`ping none` (or `!mquiet`) — stop those pings\n\n"
     
             "**Que Onda**\n"
             "Metichebot can periodically ask:\n"

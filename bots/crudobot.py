@@ -1690,6 +1690,8 @@ def register_crudo(bot: commands.Bot) -> None:
             "Open the project closeout workflow.\n\n"
             "`!crudotime [project/customer]`\n"
             "Review Crudobot's task-time estimates and save/correct actual minutes.\n\n"
+            "`!crudoreceipt [project/customer]`\n"
+            "Scan a purchase/return receipt (attach one PDF or photo), then reply SAVE or CANCEL in that channel within 10 min.\n\n"
             "`!crudomaterial [project/customer]`\n"
             "Manually add a material purchase or return.\n\n"
             "`!crudojc`\n"
@@ -1698,6 +1700,8 @@ def register_crudo(bot: commands.Bot) -> None:
             "Ask Crudobot for estimate support using historical actuals.\n\n"
             "`!crudoreport`\n"
             "Generate a grounded business report from job costing + narrative data.\n\n"
+            "`!crudo`\n"
+            "Quick command list.\n\n"
         )
 
     @bot.group(name="crudo", invoke_without_command=True)
@@ -1711,8 +1715,7 @@ def register_crudo(bot: commands.Bot) -> None:
             "- `!crudotime [project/customer]` — review/correct completed task times\n"
              "- `!crudojc` — list and retrieve job costing reports\n"
             "- `!crudoestimate` — estimate support from historical actuals\n"
-            "- `!crudoreport` — grounded business report from job costing + narrative data\n"
-            "- `!crudo phrase` — receive nonsense from the jobsite cryptid"
+            "- `!crudoreport` — grounded business report from job costing + narrative data"
         )
 
     @bot.command(name="crudoproject")

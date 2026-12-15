@@ -124,7 +124,7 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError) 
 
 @bot.command(name="cholobots")
 async def cholobots(ctx: commands.Context) -> None:
-    msg = """
+    await ctx.send("""
     🤖 WHO ARE THE CHOLOBOTS?
     The Cholobots are hustlers who can be your best friends for life. If you need to grind as an entrepreneur, or to set a goal, these guys can help!
         
@@ -144,19 +144,25 @@ async def cholobots(ctx: commands.Context) -> None:
     Guardabot is a flaco strong silent type.
     Think of him as a chill version of Gollum, except instead of “my precious,” all your construction materials are precious.
     Homeboy is happiest when he can disappear into his autistic element with your tools, supplies, and organization systems.
-        
+    """)
+    await ctx.send("""
     📊 CRUDOBOT
     Crudobot is kind of like your drunk uncle meets Deepak Chopra.
     His job is job costing, reports, and estimates, but his real jam is listening while you open up about the work:
     what went right, what went terribly wrong, and what the numbers are trying to tell you.
 
-    ...And if you're lucky, you get to meet Obi Juan Que Homie
+    🧭 OBI JUAN
+    Obi Juan Que Homie hands out quests to the subcontractors:
+    bids, site visits, notes, timecards and payouts, from quest to paid.
+
+    ♻️ VUELTABOT
+    Vueltabot hates seeing good stuff sit around.
+    List what you have, say what you're looking for, claim an item, and get it delivered by a local driver.
         
-    Type `!metichebot`, `!chismebot`, `!guardabot` or `!crudobot` to see what each one can do right now.
+    Type `!metichebot`, `!chismebot`, `!guardabot`, `!crudobot`, `!obijuan` or `!vueltabot` to see what each one can do right now.
 
     If something breaks, the bot tells you and gives you a ref code. Send that code to Jon.
-    """
-    await ctx.send(msg)
+    """)
 
 if __name__ == "__main__":
     bot.run(DISCORD_TOKEN)

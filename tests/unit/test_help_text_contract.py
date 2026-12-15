@@ -119,3 +119,15 @@ def test_cholobots_points_to_every_persona_help():
     text = _help_text("cholobots")
     missing = [name for name in PERSONA_HELP if f"`!{name}`" not in text]
     assert missing == []
+
+
+@pytest.mark.parametrize("help_name", [*HELP_COVERAGE, "crudo", "cholobots"])
+def test_each_help_message_fits_in_one_discord_message(help_name):
+    sends = [
+        n
+        for n in ast.walk(HELPS[help_name])
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "send"
+    ]
+    assert sends
+    for send in sends:
+        assert sum(len(s) for arg in send.args for s in _strings(arg)) <= 2000

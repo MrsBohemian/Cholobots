@@ -77,6 +77,6 @@ Each pipeline worktree runs its own local Supabase stack, started and stopped th
 ## Conventions
 
 - Command names are mostly prefixed per bot (`m*`, `c*`, `g*`, `crudo*`, `o*`), but plenty of unprefixed names exist: Obi Juan (`note`, `update`, `accept`, `materials`, `labor`, `payout`, `paid`, `questcreate`...), Vueltabot (`tengo`, `busco`, `vuelta`, `claim`, `tripclaim`), Chismebot (`lead`, `leads`, `chisme`, `hotlist`, `cancel`, aliases `stove`/`oven`/`stovetop`), and `report`/`close` as subcommands of the `!crudo` group. Check for collisions before adding a command.
-- Persona voice is Spanglish and in-character; help text is hand-written per bot and is already out of sync with real command names in several places. When you add or rename a command, update that bot's `!<name>` help and the `!cholobots` text in `cholobots.py`.
+- Persona voice is Spanglish and in-character; help text is hand-written per bot. When you add or rename a command, update that bot's `!<name>` help and the `!cholobots` text in `cholobots.py`: `tests/unit/test_help_text_contract.py` fails when a help names a command that does not exist, leaves out one the bot registers (Obi Juan's help is not covered yet), or sends a message over Discord's 2000-character limit.
 - Customer/project lookups are `ilike %text%` substring matches with small limits; a new lookup should follow the existing helper in that module rather than add another variant.
 - `mobile/` history comes from a subtree merge: never rebase a branch that contains that merge and never squash-merge it (use a merge commit).

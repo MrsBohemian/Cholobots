@@ -1066,6 +1066,12 @@ def register_chisme(bot: commands.Bot) -> None:
         await ctx.send(
             "💬 **CHISMEBOT**\n\n"
 
+            "📥 **Lead Inbox**\n"
+            "`!lead` (or `!lead first note`)\n"
+            "Start capturing a new lead. Keep sending notes, then type `done` (or `cancel`).\n\n"
+            "`!leads`\n"
+            "Work through the unprocessed leads in the inbox.\n\n"
+
             "📓 **Chisme Log**\n"
             "`!chisme Name`\n"
             "Open that customer’s workspace: recent chisme, callbacks, temperature, and Fridge/Stovetop/Oven moves.\n\n"
@@ -1084,15 +1090,19 @@ def register_chisme(bot: commands.Bot) -> None:
             "`!stovetop Name`\n"
             "Show one customer’s stage, next action, and recent activity.\n\n"
             "`!stovetop Name sitevisit|notes|sent|followup|approved`\n"
-            "Move the customer forward.\n\n"
+            "Move the customer forward. `sitevisit` asks for your site-visit notes; "
+            "`notes` just marks the estimate notes as written.\n\n"
 
             "🔥 **Oven / Active Projects**\n"
             "`!oven`\n"
             "Show active projects.\n\n"
-            "`!cactive Name | burner: 1 | reason: project needs attention`\n"
+            "`!cactive Name | burner: 1 | reason: project needs attention` (or `!stove`)\n"
             "Manually put a customer in the Oven.\n\n"
             "`!cremove Name`\n"
-            "Take a project out of the Oven with follow-up notes."
+            "Take a project out of the Oven with follow-up notes.\n\n"
+
+            "🛑 `!cancel`\n"
+            "Drop whatever Chismebot flow you're in the middle of."
         )
 
     @bot.command(name="leads")
