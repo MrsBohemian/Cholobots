@@ -32,18 +32,32 @@ def _is_project_module(name):
     return any(name == pkg or name.startswith(pkg + ".") for pkg in PROJECT_PACKAGES)
 
 
+_fresh_depth = 0
+
+
 @contextlib.contextmanager
 def _fresh_project_modules():
     """Imports run against no cached project module; afterwards the new ones go and the cached ones come back.
 
     tests/integration imports config and the bots under its own env, so a cached copy would ignore this test's env.
+    Only the outermost fixture swaps, so fixtures in one test share a module graph (crudobot binds chismebot names).
     """
+    global _fresh_depth
+    if _fresh_depth:
+        _fresh_depth += 1
+        try:
+            yield
+        finally:
+            _fresh_depth -= 1
+        return
     cached = {name: module for name, module in sys.modules.items() if _is_project_module(name)}
     for name in cached:
         del sys.modules[name]
+    _fresh_depth = 1
     try:
         yield
     finally:
+        _fresh_depth = 0
         for name in [name for name in sys.modules if _is_project_module(name)]:
             del sys.modules[name]
         sys.modules.update(cached)

@@ -23,3 +23,8 @@ def test_bot_fixture_ignores_a_cached_config(monkeypatch, request):
     _plant_stale_config(monkeypatch)
     crudobot = request.getfixturevalue("crudobot")
     assert crudobot.AI_SETTINGS.api_key == "unit-dummy"
+
+
+def test_bot_fixtures_in_one_test_share_their_modules(crudobot, chismebot):
+    assert crudobot.insert_contact_note is chismebot.insert_contact_note
+    assert sys.modules["bots.chismebot"] is chismebot
