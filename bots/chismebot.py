@@ -324,8 +324,18 @@ def ensure_journal(contact_id: Any) -> Optional[Row]:
     return rows[0] if rows else None
 
 
-def get_journal(contact_id: Any, limit: int = 10) -> Tuple[Optional[Row], List[Row]]:
-    journal = ensure_journal(contact_id)
+def get_journal(contact_id: Any, limit: int = 10, create: bool = True) -> Tuple[Optional[Row], List[Row]]:
+    if create:
+        journal = ensure_journal(contact_id)
+    else:
+        existing = response_rows(
+            supabase.table("chisme_journals")
+            .select("*")
+            .eq("contact_id", contact_id)
+            .limit(1)
+            .execute()
+        )
+        journal = existing[0] if existing else None
     if not journal:
         return None, []
 
@@ -1456,6 +1466,7 @@ def register_chisme(bot: commands.Bot) -> None:
             "status": "active_project",
             "pipeline_stage": "Active Project",
             "next_action": "Active project in oven",
+            "last_outcome": "Moved to Oven",
             "updated_at": now_iso(),
         }).eq("id", contact["id"]).execute()
         set_active(contact, reason=reason, burner_position=burner)
@@ -1614,7 +1625,8 @@ def register_chisme(bot: commands.Bot) -> None:
             return
 
         c = matches[0]
-        journal, notes = get_journal(c["id"])
+        # Read-only: looking at a card must not change it (bug #53).
+        journal, notes = get_journal(c["id"], create=False)
 
         temp = c.get("hotlist_temperature") or 50
         next_action = c.get("next_action") or "Contact customer / schedule site visit"

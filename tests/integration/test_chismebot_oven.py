@@ -65,6 +65,7 @@ async def test_hotlist_view_leaves_a_fridge_card_unchanged(chismebot, chisme_bot
     assert stored["hotlist_temperature"] == 30
     assert stored["status"] == "closed"
     assert stored["updated_at"] == contact["updated_at"]
+    assert db.table("chisme_journals").select("id").eq("contact_id", contact["id"]).execute().data == []
     assert "30°" in ctx.sent_text
 
 
@@ -76,6 +77,7 @@ async def test_cactive_sets_temperature_to_100(chismebot, chisme_bot, ctx, db, f
     stored = _contact(db, contact["id"])
     assert stored["hotlist_temperature"] == 100
     assert stored["status"] == "active_project"
+    assert stored["last_outcome"] == "Moved to Oven"
     assert _oven(db) == [{"contact_id": contact["id"], "burner_position": 1}]
 
 
@@ -150,5 +152,6 @@ async def test_stovetop_temperature_100_moves_the_customer_to_the_oven(
     stored = _contact(db, contact["id"])
     assert stored["hotlist_temperature"] == 100
     assert stored["status"] == "active_project"
+    assert stored["last_outcome"] == "Temperature changed to 100°."
     assert _oven(db) == [{"contact_id": contact["id"], "burner_position": 1}]
     assert "Oven" in reply
