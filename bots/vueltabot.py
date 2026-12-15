@@ -1,5 +1,7 @@
+import asyncio
 import os
 import re
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, cast
 
@@ -17,6 +19,10 @@ SUPABASE_KEY = (
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 TRANSPORTATION_CHANNEL_ID = int(os.getenv("TRANSPORTATION_CHANNEL_ID", "0"))
+
+# Public bucket for listing photos (migration 20261215011014_vuelta_photos_bucket).
+# Discord attachment links are signed and expire, so they are never stored (bug #13).
+ITEM_PHOTO_BUCKET = "vuelta-photos"
 
 Row = Dict[str, Any]
 
@@ -115,20 +121,48 @@ def clean_item_name(description: Optional[str]) -> Optional[str]:
     return " ".join(cleaned.split()).strip()
 
 
-def get_first_image_url(ctx: commands.Context) -> Optional[str]:
+def get_first_image(ctx: commands.Context) -> Optional[discord.Attachment]:
     """
     Grab the first attached Discord image, if one exists.
     """
-    if not ctx.message.attachments:
-        return None
-
     for attachment in ctx.message.attachments:
         content_type = attachment.content_type or ""
 
         if content_type.startswith("image/"):
-            return attachment.url
+            return attachment
 
     return None
+
+
+def upload_item_photo(seller_id: str, data: bytes, filename: str, content_type: str) -> str:
+    """
+    Copy a listing photo into Supabase Storage and return its permanent public URL.
+    """
+    extension = os.path.splitext(filename)[1].lower()
+    path = f"{seller_id}/{uuid.uuid4().hex}{extension}"
+    bucket = supabase.storage.from_(ITEM_PHOTO_BUCKET)
+    bucket.upload(path, data, {"content-type": content_type})
+    return bucket.get_public_url(path)
+
+
+async def store_first_image(ctx: commands.Context, seller_id: str) -> Optional[str]:
+    """
+    Save the first attached image for good. None when there is no image;
+    raises when Discord or Supabase Storage fails.
+    """
+    attachment = get_first_image(ctx)
+
+    if attachment is None:
+        return None
+
+    data = await attachment.read()
+    return await asyncio.to_thread(
+        upload_item_photo,
+        seller_id,
+        data,
+        attachment.filename,
+        attachment.content_type or "image/jpeg",
+    )
 
 
 # =========================================================
@@ -235,7 +269,16 @@ class VueltaBot(commands.Cog):
 
         asking_price = extract_price(description)
         item_name = clean_item_name(description)
-        photo_url = get_first_image_url(ctx)
+        photo_note = None
+
+        try:
+            photo_url = await store_first_image(ctx, seller_id)
+        except Exception as error:
+            print(f"[vueltabot] photo upload failed for {seller_id}: {error!r}")
+            photo_url = None
+            photo_note = (
+                "📷 No pude guardar la foto, so the listing went up without it."
+            )
 
         item_record = {
             "seller_discord_id": seller_id,
@@ -345,6 +388,9 @@ class VueltaBot(commands.Cog):
             embed.set_image(url=photo_url)
 
         await ctx.send(embed=embed)
+
+        if photo_note:
+            await ctx.send(photo_note)
 
         # Alert matched buyers
         if matched_interests:

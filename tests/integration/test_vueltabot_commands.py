@@ -191,7 +191,7 @@ async def test_tengo_lists_item_without_photo_when_upload_fails(vuelta_bot, bot_
     item = db.table("vuelta_items").select("*").eq("item_name", "paint roller").execute().data[0]
     assert item["photo_url"] is None
     assert _embeds(ctx)[0].image.url is None
-    assert "photo" in ctx.sent_text.lower()
+    assert "No pude guardar la foto" in ctx.sent_text
 
 
 async def test_tengo_without_text_shows_usage(vuelta_bot, make_ctx, db):
