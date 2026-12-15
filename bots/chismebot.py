@@ -3,10 +3,9 @@ import copy
 import os
 import re
 import threading
-import time
 import uuid
 from contextlib import nullcontext
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple, TypedDict, cast
 from zoneinfo import ZoneInfo
 
@@ -45,6 +44,7 @@ lead_processing_sessions: Dict[int, Session] = {}
 
 # A capture whose owner has been silent this long no longer hides its row from the Lead Inbox, so an
 # abandoned !lead (sessions never expire) can still be processed. Typing again hides it once more.
+# The hold is stored on the row (chisme_leads.capture_open_until), so every process and a restart see it.
 CAPTURE_IDLE_SECONDS = 60 * 60
 
 # The Supabase calls run in worker threads, and lead promotion is a read-then-insert with no unique
@@ -756,26 +756,29 @@ def chisme_flow_noun(snapshot: List[Optional[Session]]) -> Optional[str]:
 # Lead Inbox helpers
 # ------------------------------------------------------------
 
-def get_unprocessed_leads(limit: int = 50) -> List[Row]:
-    """The processing inbox, without captures somebody is still typing in this process.
+def _utc_stamp(moment: datetime) -> str:
+    """A UTC timestamp PostgREST accepts inside a filter (no '+' and no microseconds)."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    An in-progress capture is saved as 'unprocessed' (no status column says otherwise), so it is hidden here
-    while its session lives; after a restart the session is gone and the row shows up to be processed.
-    """
-    fresh = time.monotonic() - CAPTURE_IDLE_SECONDS
-    active = {
-        s.get("lead_id") for s in lead_sessions.values()
-        if s.get("lead_id") and s.get("touched_at", 0) >= fresh
-    }
-    rows = response_rows(
+
+def capture_is_open(lead: Row) -> bool:
+    """True while a !lead capture, in any process, still holds this row (see CAPTURE_IDLE_SECONDS)."""
+    until = lead.get("capture_open_until")
+    return bool(until) and datetime.fromisoformat(until) > datetime.now(timezone.utc)
+
+
+def get_unprocessed_leads(limit: int = 50) -> List[Row]:
+    """The processing inbox, without captures somebody is still typing (in any process)."""
+    now = _utc_stamp(datetime.now(timezone.utc))
+    return response_rows(
         supabase.table("chisme_leads")
         .select("*")
         .eq("status", "unprocessed")
+        .or_(f"capture_open_until.is.null,capture_open_until.lt.{now}")
         .order("captured_at", desc=False)
-        .limit(limit + len(active))
+        .limit(limit)
         .execute()
     )
-    return [r for r in rows if r.get("id") not in active][:limit]
 
 
 # Returns the row, or None if PostgREST returned none. No return annotation: callers dereference it unchecked,
@@ -827,11 +830,12 @@ def save_lead_capture(session: Session, captured_by: str, done: bool = False) ->
 
 
 def _save_lead_capture_locked(session: Session, captured_by: str, done: bool) -> Optional[Row]:
-    session["touched_at"] = time.monotonic()
     notes = [n.strip() for n in session.get("notes", []) if n.strip()]
+    open_until = datetime.now(timezone.utc) + timedelta(seconds=CAPTURE_IDLE_SECONDS)
     payload = {
         "raw_notes": "\n".join(notes),
         "next_action": "Process lead" if done else "Capture in progress",
+        "capture_open_until": None if done else _utc_stamp(open_until),
         "updated_at": now_iso(),
     }
     if session.get("lead_saved"):
@@ -1614,6 +1618,13 @@ def register_chisme(bot: commands.Bot) -> None:
                 if not lead or lead.get("status") != "unprocessed":
                     lead_processing_sessions.pop(message.author.id, None)
                     await message.channel.send("That lead is no longer unprocessed. Run `!leads` to refresh the inbox.")
+                    return
+                if capture_is_open(lead):
+                    lead_processing_sessions.pop(message.author.id, None)
+                    await message.channel.send(
+                        "✍️ That lead is still being captured — somebody is typing notes into it right now. "
+                        "Run `!leads` again once they type `done`."
+                    )
                     return
                 # An idle capture of this lead returned to the inbox; its session must not write over the lead
                 # once somebody is processing it.
