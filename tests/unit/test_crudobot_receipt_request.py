@@ -1,5 +1,6 @@
 # ABOUTME: Pins the Chat Completions request parse_receipt_with_openai sends, so typing refactors cannot change it.
 # ABOUTME: Fakes crudobot.client and imports crudobot through the unit `crudobot` fixture; no network, no Supabase.
+import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -61,6 +62,47 @@ def test_pdf_receipt_is_sent_inline_as_a_file_part(crudobot, monkeypatch):
         "type": "file",
         "file": {"filename": "r.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQgdGVzdA=="},
     }
+
+
+OPENROUTER = "https://openrouter.ai/api/v1"
+
+
+def _use_base_url(crudobot, monkeypatch, base_url):
+    monkeypatch.setattr(crudobot, "AI_SETTINGS", dataclasses.replace(crudobot.AI_SETTINGS, base_url=base_url))
+
+
+def test_pdf_receipt_through_openrouter_asks_for_the_ocr_engine(crudobot, monkeypatch):
+    # Bug #304: OpenRouter's default PDF handling read nothing from an image-only PDF.
+    fake = FakeOpenAI(json.dumps(PARSED))
+    monkeypatch.setattr(crudobot, "client", fake)
+    _use_base_url(crudobot, monkeypatch, OPENROUTER)
+
+    crudobot.parse_receipt_with_openai("r.pdf", "application/pdf", b"%PDF-1.4 test")
+
+    kwargs = fake.calls[0]
+    assert kwargs["extra_body"] == {"plugins": [{"id": "file-parser", "pdf": {"engine": "mistral-ocr"}}]}
+    assert kwargs["messages"][0]["content"][0]["type"] == "file"
+
+
+@pytest.mark.parametrize("base_url", [None, "https://api.openai.com/v1", "https://example.test/openrouter.ai/v1"])
+def test_pdf_receipt_off_openrouter_sends_no_plugins(crudobot, monkeypatch, base_url):
+    fake = FakeOpenAI(json.dumps(PARSED))
+    monkeypatch.setattr(crudobot, "client", fake)
+    _use_base_url(crudobot, monkeypatch, base_url)
+
+    crudobot.parse_receipt_with_openai("r.pdf", "application/pdf", b"%PDF-1.4 test")
+
+    assert set(fake.calls[0]) == {"model", "messages", "response_format"}
+
+
+def test_image_receipt_through_openrouter_sends_no_plugins(crudobot, monkeypatch):
+    fake = FakeOpenAI(json.dumps(PARSED))
+    monkeypatch.setattr(crudobot, "client", fake)
+    _use_base_url(crudobot, monkeypatch, OPENROUTER)
+
+    crudobot.parse_receipt_with_openai("r.png", "image/png", b"\x89PNG fake")
+
+    assert set(fake.calls[0]) == {"model", "messages", "response_format"}
 
 
 def test_refusal_raises(crudobot, monkeypatch):
