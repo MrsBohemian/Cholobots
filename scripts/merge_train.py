@@ -167,6 +167,7 @@ class QueuedPR(TypedDict):
     error: str | None
     base: str
     stacked: bool
+    stackedOn: NotRequired[str]
     sweptChildren: NotRequired[list[int]]
 
 
@@ -182,6 +183,7 @@ class MergeTrainState(TypedDict):
     currentIndex: int
     summary: dict[str, int]
     mergedBranches: list[str]
+    branchHeads: NotRequired[dict[str, str]]
     halted: NotRequired[Halt]
     _state_path: NotRequired[str]
 
@@ -207,26 +209,30 @@ class StateManager:
 
         Each PR dict must have: number, title, branch. body and base are optional.
         """
+        queued: list[QueuedPR] = []
+        for pr in prs:
+            entry: QueuedPR = {
+                "number": pr["number"],
+                "title": pr["title"],
+                "branch": pr["branch"],
+                "body": pr.get("body", ""),
+                "status": "queued",
+                "error": None,
+                "base": pr.get("base") or target,
+                "stacked": bool(pr.get("base")) and pr["base"] != target,
+                "sweptChildren": [],
+            }
+            if entry["stacked"]:
+                entry["stackedOn"] = pr["base"]
+            queued.append(entry)
         self._state = {
             "startedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "target": target,
-            "prs": [
-                {
-                    "number": pr["number"],
-                    "title": pr["title"],
-                    "branch": pr["branch"],
-                    "body": pr.get("body", ""),
-                    "status": "queued",
-                    "error": None,
-                    "base": pr.get("base") or target,
-                    "stacked": bool(pr.get("base")) and pr["base"] != target,
-                    "sweptChildren": [],
-                }
-                for pr in prs
-            ],
+            "prs": queued,
             "currentIndex": 0,
             "summary": {"merged": 0, "skipped": 0, "failed": 0},
             "mergedBranches": [],
+            "branchHeads": {},
         }
         self._save()
 
@@ -247,8 +253,8 @@ class StateManager:
                 return index
         return None
 
-    def update_pr(self, index, status=None, error=None, base=None, stacked=None):
-        """Update a PR's status, error, base and/or stacked flag, then persist."""
+    def update_pr(self, index, status=None, error=None, base=None, stacked=None, stacked_on=None):
+        """Update a PR's status, error, base, stacked flag and/or parent branch, then persist."""
         if status is not None:
             self._current()["prs"][index]["status"] = status
         if error is not None:
@@ -257,7 +263,22 @@ class StateManager:
             self._current()["prs"][index]["base"] = base
         if stacked is not None:
             self._current()["prs"][index]["stacked"] = stacked
+        if stacked_on is not None:
+            self._current()["prs"][index]["stackedOn"] = stacked_on
         self._save()
+
+    def record_branch_head(self, branch, sha):
+        """Remember ``branch``'s head as it was before the train touched it.
+
+        The first recording wins: the train later rebases, merges forward or
+        closes that branch, and a child stacked on it still carries this head,
+        not the rewritten one. rebase_upstream_for() rebases the child with
+        --onto past it, so only the child's own commits are replayed (bug #264).
+        """
+        heads = self._current().setdefault("branchHeads", {})
+        if branch and sha and branch not in heads:
+            heads[branch] = sha
+            self._save()
 
     def record_merged_branch(self, branch):
         """Remember that a branch has landed, so stacked children can retarget.
@@ -1157,6 +1178,43 @@ def branch_contained_in_target(branch, target):
     return rc == 0
 
 
+def rebase_upstream_for(sm, pr, target):
+    """The commit to rebase ``pr``'s branch past with --onto, or None for a plain rebase.
+
+    A child stacked on another branch carries that parent's commits as the
+    child last saw them. Once the parent lands -- rebased and merged by the
+    train, or closed because an integration branch's parents all landed --
+    those copies no longer match the target patch for patch, so a plain
+    rebase replays them and conflicts (bug #264). Rebasing with
+    ``--onto <target> <parent head>`` replays only the child's own commits.
+
+    Answers only when the parent is known to have landed, its head was
+    recorded before the train touched it, and that head is an ancestor of the
+    child (the checked-out HEAD). Anything else falls back to the plain
+    rebase and, on conflict, the usual action request.
+    """
+    parent = (pr.get("stackedOn") or "").strip()
+    if not parent or parent == target:
+        return None
+    head = sm.state.get("branchHeads", {}).get(parent)
+    if not head:
+        return None
+    if parent not in sm.state.get("mergedBranches", []) and not branch_merged_on_remote(parent, target):
+        return None
+    rc, _, _ = run_cmd(f"git merge-base --is-ancestor {_q(head)} HEAD", check=False)
+    if rc != 0:
+        log(f"Recorded head {head[:8]} of {parent} is not an ancestor of {pr['branch']}; using a plain rebase")
+        return None
+    return head
+
+
+def record_head(sm, branch):
+    """Record ``branch``'s current remote head, if it has one, before the train touches it."""
+    rc, sha, _ = run_cmd(f"git rev-parse --verify --quiet {_q(f'{REMOTE}/{branch}')}", check=False)
+    if rc == 0 and sha.strip():
+        sm.record_branch_head(branch, sha.strip())
+
+
 def auto_merge_state(pr_num):
     """Whether GitHub reports auto-merge armed on ``pr_num``: True, False or None.
 
@@ -1278,6 +1336,7 @@ def process_pr(sm, index, target, state_path):
         sm.update_pr(index, status="failed", error=f"git fetch {REMOTE} failed; unable to update target branch")
         sm.advance()
         return EXIT_OK
+    record_head(sm, branch)
 
     # 3c. Check if PR is still open. State and base come from one call: the
     # retarget below needs the live base, and the merged-branch bookkeeping
@@ -1374,7 +1433,10 @@ def process_pr(sm, index, target, state_path):
         # retargeted onto the target, so base and flag persist together -- a
         # crash between two writes would leave exactly the PR the flag protects
         # recorded as standalone.
-        sm.update_pr(index, base=live_base, stacked=True if live_base != target else None)
+        stacked_on = live_base if live_base != target else None
+        sm.update_pr(index, base=live_base, stacked=True if stacked_on else None, stacked_on=stacked_on)
+        if stacked_on:
+            record_head(sm, stacked_on)
         pr = sm.state["prs"][index]
     # A base merged outside this train's own bookkeeping -- by hand, or by an
     # earlier train run -- is kept in a local copy rather than persisted:
@@ -1587,8 +1649,14 @@ def process_pr(sm, index, target, state_path):
         # Record pre-rebase ref for rollback
         _, pre_rebase_ref, _ = run_cmd("git rev-parse HEAD", check=False)
 
+        rebase_upstream = None if is_integration else rebase_upstream_for(sm, pr, target)
         if is_integration:
             rc, _, stderr = run_cmd(f"git merge {_q(f'{REMOTE}/{target}')} --no-edit", check=False)
+        elif rebase_upstream:
+            log(f"Rebasing only PR #{pr_num}'s own commits, past {pr.get('stackedOn')} at {rebase_upstream[:8]}")
+            rc, _, stderr = run_cmd(
+                f"git rebase --onto {_q(f'{REMOTE}/{target}')} {_q(rebase_upstream)}", check=False
+            )
         else:
             rc, _, stderr = run_cmd(f"git rebase {_q(f'{REMOTE}/{target}')}", check=False)
         if rc != 0:
@@ -1614,6 +1682,7 @@ def process_pr(sm, index, target, state_path):
                     "files": conflict_files,
                     "pre_rebase_ref": pre_rebase_ref,
                     "target": target,
+                    "rebase_upstream": rebase_upstream,
                 },
             )
             sm.update_pr(index, status="in_progress", error="rebase conflicts")

@@ -69,10 +69,11 @@ The script hit rebase conflicts and needs agent intervention.
    - `details.files` — list of conflicting files
    - `details.pre_rebase_ref` — the commit ref before rebase was attempted
    - `details.target` — the target branch
+   - `details.rebase_upstream` — when set, the recorded head of the landed parent branch the script rebased past (`git rebase --onto upstream/<target> <rebase_upstream>`, bug #264); null for a plain rebase
    - `state_file` — path to the state file for resume (this field is the canonical way to associate an action-request file with a given state)
 3. Delegate conflict resolution to a `senior-software-developer` agent:
    - `subagent_type: "senior-software-developer"`
-   - Prompt: `"Rebase PR #<number> onto <target>. Follow the rebase-branch skill instructions with arguments '<number> <target>'."`
+   - Prompt: `"Rebase PR #<number> onto <target>. Follow the rebase-branch skill instructions with arguments '<number> <target>'."` When `details.rebase_upstream` is set, add: `"Replay only the PR's own commits: git rebase --onto upstream/<target> <rebase_upstream>."`
 4. When agent returns, check its output:
    - If the rebase was **escalated** (conflict too complex): abandon the PR per [Abandoning a PR by hand](#abandoning-a-pr-by-hand) with a descriptive error, then jump to **Step 3** to resume.
    - If the rebase **succeeded**: jump to **Step 3** to resume.
