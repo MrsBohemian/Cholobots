@@ -3,6 +3,15 @@
 -- journal per contact, hiding the notes filed under the other. Keep each contact's oldest journal,
 -- move the other journals' notes onto it, fill its empty fields from them, then let the database
 -- refuse a second journal.
+
+-- The Supabase CLI does not wrap a migration in a transaction, and the lock needs one.
+begin;
+
+-- Bots may be writing while this runs: hold off journal and note writes (reads still work) until the
+-- constraint is in, so a journal added after the snapshot cannot fail it and a note added to a
+-- journal being merged cannot be cascaded away with it.
+lock table public.chisme_journals, public.chisme_notes in share row exclusive mode;
+
 create temporary table chisme_journal_merge as
 select id,
        first_value(id) over (
@@ -51,3 +60,5 @@ drop table chisme_journal_merge;
 
 alter table public.chisme_journals
   add constraint chisme_journals_contact_id_key unique (contact_id);
+
+commit;

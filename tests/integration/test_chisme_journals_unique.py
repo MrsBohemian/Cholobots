@@ -22,7 +22,10 @@ def _journal_rows(db, contact_id):
 def _migration_sql():
     matches = sorted(MIGRATIONS.glob("*_chisme_journals_unique_contact.sql"))
     assert len(matches) == 1, matches
-    return matches[0].read_text()
+    sql = matches[0].read_text()
+    # The file opens and commits its own transaction; the test runs it inside one it rolls back.
+    assert sql.count("\nbegin;\n") == 1 and sql.rstrip().endswith("\ncommit;"), "migration lost its transaction"
+    return sql.replace("\nbegin;\n", "\n", 1).rstrip().removesuffix("commit;")
 
 
 def test_second_journal_for_a_contact_is_rejected(db, factories):
