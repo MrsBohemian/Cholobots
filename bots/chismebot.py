@@ -3,6 +3,7 @@ import copy
 import hashlib
 import os
 import re
+import sys
 import threading
 import uuid
 from contextlib import nullcontext
@@ -321,6 +322,21 @@ def get_journal(contact_id: Any, limit: int = 10) -> Tuple[Optional[Row], List[R
     return journal, notes
 
 
+# The stored summary's length cap. When the AI rewrite is unavailable the note is appended and the oldest text
+# is cut, so the newest note always survives (bug #11).
+SUMMARY_MAX_CHARS = 1800
+# Reasoning models count their hidden reasoning against this cap; at 500 gpt-5-mini often ran out before writing
+# any summary and returned empty content (bug #11). ~450 tokens of output plus room to think.
+SUMMARY_MAX_COMPLETION_TOKENS = 4000
+# Note types a person wrote. Bot-generated events (callbacks, temperature, pipeline and burner moves, Rolodex
+# edits) still land in the journal but do not pay for an AI rewrite of the summary.
+SUMMARIZED_NOTE_TYPES = frozenset({"chisme", "lead", "site_visit_notes", "active_removed"})
+
+
+def appended_summary(existing: str, note: str) -> str:
+    return (existing + "\n" + note).strip()[-SUMMARY_MAX_CHARS:]
+
+
 def synthesize_summary(contact: Row, note: str) -> str:
     existing = contact.get("chisme_summary") or ""
 
@@ -334,7 +350,8 @@ def synthesize_summary(contact: Row, note: str) -> str:
                     "content": (
                         "Update a practical contractor customer summary. "
                         "Use only known facts. Do not invent. "
-                        "Make it useful for future calls, estimates, and subcontractor handoffs."
+                        "Make it useful for future calls, estimates, and subcontractor handoffs. "
+                        f"Keep it under {SUMMARY_MAX_CHARS} characters."
                     ),
                 },
                 {
@@ -346,13 +363,27 @@ def synthesize_summary(contact: Row, note: str) -> str:
                     ),
                 },
             ],
-            max_completion_tokens=500,
+            max_completion_tokens=SUMMARY_MAX_COMPLETION_TOKENS,
             reasoning_effort=effort if effort is not None else omit,
         )
-        text = (resp.choices[0].message.content or "") if resp.choices else ""
-        return text.strip()[:1800] if text.strip() else (existing + "\n" + note)[:1800]
-    except Exception:
-        return (existing + "\n" + note).strip()[:1800]
+        choice = resp.choices[0] if resp.choices else None
+        text = ((choice.message.content or "") if choice else "").strip()
+        if text:
+            return text[:SUMMARY_MAX_CHARS]
+        finish_reason = getattr(choice, "finish_reason", None) if choice else "no choices"
+        print(
+            f"[chismebot] empty summary for contact {contact.get('id')} "
+            f"(model {AI_SETTINGS.summary_model}, finish_reason {finish_reason}); appended the note instead",
+            file=sys.stderr,
+            flush=True,
+        )
+    except Exception as exc:
+        print(
+            f"[chismebot] summary request for contact {contact.get('id')} failed: {exc!r}; appended the note instead",
+            file=sys.stderr,
+            flush=True,
+        )
+    return appended_summary(existing, note)
 
 
 def insert_journal_note(journal: Row, contact_id: Any, note: str, created_by: Optional[str] = None,
@@ -384,21 +415,23 @@ def add_note(contact: Row, note: str, created_by: Optional[str] = None, note_typ
         return None
 
     row = insert_journal_note(journal, contact["id"], note, created_by, note_type)
-    refresh_card_from_note(contact, note)
+    refresh_card_from_note(contact, note, note_type)
     return row
 
 
-def refresh_card_from_note(contact: Row, note: str) -> None:
-    """Fold a new note into the card: summary, last contact and outcome, follow-up date, missing phone."""
-    summary = synthesize_summary(contact, note)
+def refresh_card_from_note(contact: Row, note: str, note_type: str) -> None:
+    """Fold a new note into the card: last contact and outcome, follow-up date, missing phone, and the
+    summary when a person wrote the note (SUMMARIZED_NOTE_TYPES)."""
     followup = extract_followup_date(note)
 
     updates = {
-        "chisme_summary": summary,
         "last_contact_date": today_date(),
         "last_outcome": note[:500],
         "updated_at": now_iso(),
     }
+
+    if note_type in SUMMARIZED_NOTE_TYPES:
+        updates["chisme_summary"] = synthesize_summary(contact, note)
 
     phone = phone_digits(note)
     if phone and not contact.get("phone"):
@@ -842,7 +875,7 @@ def copy_lead_note_to_card(contact: Row, lead_id: str, key: str, text: str, crea
             saved = True  # a concurrent caller stored this copy first (chisme_notes_lead_copy_key)
         if not saved:
             raise RuntimeError(f"could not copy the lead note to contact {contact['id']}")
-    refresh_card_from_note(contact, text)
+    refresh_card_from_note(contact, text, "lead")
 
 
 def link_lead_to_contact(lead: Row, contact: Row, created_by: Optional[str] = None) -> Row:

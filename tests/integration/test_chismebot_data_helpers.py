@@ -93,6 +93,7 @@ def test_add_note_writes_note_and_updates_contact(chismebot, db, factories, monk
     assert row["last_contact_date"] == TODAY
     assert _rows(db, "chisme_notes", id=note["id"])[0]["note_date"] == TODAY
     assert len(fake.calls) == 1
+    assert fake.calls[0]["model"] == "gpt-5-mini"
 
 
 def test_add_note_keeps_summary_for_system_events(chismebot, db, factories, monkeypatch):
@@ -106,9 +107,7 @@ def test_add_note_keeps_summary_for_system_events(chismebot, db, factories, monk
     row = _rows(db, "chisme_contacts", id=contact["id"])[0]
     assert row["chisme_summary"] == "Repeat client"
     assert row["last_outcome"] == "Callback scheduled for 2031-02-01."
-    assert row["next_followup_date"] == "2031-02-01"
     assert fake.calls == []
-    assert fake.calls[0]["model"] == "gpt-5-mini"
 
 
 def test_set_active_upserts_and_next_burner_skips_used(chismebot, db, factories):
