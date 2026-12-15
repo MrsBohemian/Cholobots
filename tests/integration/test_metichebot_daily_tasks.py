@@ -33,7 +33,7 @@ def _seed_heaven(factories):
 
 async def _braindump(metiche_bot, make_ctx, script_replies, author_id):
     ctx = make_ctx(author_id=author_id, channel_id=CHANNEL_ID)
-    queue = script_replies(metiche_bot, ctx, ["fix the gate, buy screws", "T: 1", "later"])
+    queue = script_replies(metiche_bot, ctx, ["fix the gate, buy screws", "T: 1"])
     await metiche_bot.get_command("mbraindump").callback(ctx)
     return queue
 
