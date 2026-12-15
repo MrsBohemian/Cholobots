@@ -68,5 +68,16 @@ async def test_find_contacts_treats_like_wildcards_as_plain_text(chismebot, fact
     assert [c["id"] for c in chismebot.find_contacts("100%")] == [percent["id"]]
 
 
+async def test_cset_short_phone_is_found_again_by_its_digits(chismebot, chisme_bot, ctx, db):
+    await cset_cmd(chisme_bot)(ctx, raw="Cset Probe Short | phone: 555-0179")
+    [card] = _contacts_named(db, "Cset Probe Short")
+    assert card["phone"] == "5550179"
+
+    await cset_cmd(chisme_bot)(ctx, raw="555 0179 | email: short@example.test")
+
+    rows = db.table("chisme_contacts").select("*").eq("phone", "5550179").execute().data
+    assert [(r["id"], r["email"]) for r in rows] == [(card["id"], "short@example.test")]
+
+
 def cset_cmd(bot):
     return bot.get_command("cset").callback

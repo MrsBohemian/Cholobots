@@ -216,6 +216,9 @@ def find_contacts(lookup: Optional[str], limit: int = 5) -> List[Row]:
         return []
 
     phone = phone_digits(lookup)
+    if not phone and re.fullmatch(r"[\d\s().+-]+", lookup):
+        # A lookup that is only a number reaches the cards normalize_phone stored with all its digits.
+        phone = normalize_phone(lookup)
 
     if phone:
         rows = response_rows(
