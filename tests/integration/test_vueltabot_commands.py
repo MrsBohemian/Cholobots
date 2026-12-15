@@ -50,7 +50,7 @@ def _field_map(embed):
     return {f.name: f.value for f in embed.fields}
 
 
-class GigChannel:
+class GigChannel(discord.abc.Messageable):
     """Stands in for the Transportation channel: records posts and serves one stored message."""
 
     def __init__(self, id=TRANSPORT_CHANNEL_ID, message=None):
@@ -80,6 +80,13 @@ class GigMessage:
 
     async def edit(self, **kwargs):
         self.edited.append(kwargs)
+
+
+def _non_text_channel(channel_type):
+    """A real category or forum channel with only its id set: neither type can send or fetch messages."""
+    channel = channel_type.__new__(channel_type)
+    channel.id = TRANSPORT_CHANNEL_ID
+    return channel
 
 
 def _route_bot_channels(monkeypatch, bot, channel):
@@ -296,6 +303,27 @@ async def test_claim_delivery_without_channel_config(vuelta_bot, make_ctx, db):
     assert gig[0]["gig_channel_id"] is None
 
 
+@pytest.mark.parametrize("channel_type", [discord.CategoryChannel, discord.ForumChannel])
+async def test_claim_delivery_to_non_text_channel_says_so(
+    vuelta_bot, bot_modules, make_ctx, db, monkeypatch, channel_type
+):
+    bot, cog = vuelta_bot
+    item = _listing(db)
+    monkeypatch.setattr(bot_modules["vueltabot"], "TRANSPORTATION_CHANNEL_ID", TRANSPORT_CHANNEL_ID)
+    _route_bot_channels(monkeypatch, bot, _non_text_channel(channel_type))
+    ctx = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_ID)
+    unused = script_replies(bot, ctx, ["yes", "15", "Walzem / 78218", "Downtown / 78205"])
+
+    await bot.get_command("claim").callback(cog, ctx, item["id"])
+
+    assert unused == []
+    assert "Transportation channel isn't a text channel" in ctx.sent_text
+    gig = db.table("transport_gigs").select("*").execute().data
+    assert len(gig) == 1
+    assert gig[0]["gig_channel_id"] is None
+    assert f"!tripclaim {gig[0]['id']}" in ctx.sent_text
+
+
 async def test_claim_prompt_timeout_keeps_claim(vuelta_bot, make_ctx, db):
     bot, cog = vuelta_bot
     item = _listing(db)
@@ -369,6 +397,22 @@ async def test_tripclaim_claims_open_gig_and_updates_the_post(vuelta_bot, make_c
     edited = message.edited[0]["embed"]
     assert (edited.fields[4].name, edited.fields[4].value) == ("Status", "CLAIMED by tester")
     assert edited.footer.text == "This trip has been claimed."
+
+
+@pytest.mark.parametrize("channel_type", [discord.CategoryChannel, discord.ForumChannel])
+async def test_tripclaim_skips_post_update_in_non_text_channel(
+    vuelta_bot, make_ctx, db, monkeypatch, channel_type
+):
+    bot, cog = vuelta_bot
+    gig = _insert_gig(db)
+    _route_bot_channels(monkeypatch, bot, _non_text_channel(channel_type))
+    ctx = make_ctx(author_id=900000000000000042, channel_id=CHANNEL_ID)
+
+    await bot.get_command("tripclaim").callback(cog, ctx, gig["id"])
+
+    row = db.table("transport_gigs").select("*").eq("id", gig["id"]).execute().data[0]
+    assert row["status"] == "claimed"
+    assert f"Trip Gig #{gig['id']} claimed!" in ctx.sent_text
 
 
 def _gig_status(db, gig_id):
