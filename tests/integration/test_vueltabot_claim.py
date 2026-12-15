@@ -49,8 +49,6 @@ def _transactions(db, item_id):
     return db.table("vuelta_transactions").select("*").eq("item_id", item_id).execute().data
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="bug #12 open: !claim allows two users to claim the same item")
 async def test_claim_fails_when_item_claimed_after_read(
     vuelta_bot, bot_modules, make_ctx, factories, db, monkeypatch
 ):
@@ -67,6 +65,7 @@ async def test_claim_fails_when_item_claimed_after_read(
     claimed = [r for r in rows if r["status"] == "claimed"]
     assert len(claimed) == 1
     assert claimed[0]["buyer_discord_id"] == RIVAL_ID
+    assert "just claimed by someone else" in ctx.sent_text
 
 
 async def test_claim_marks_available_item_claimed(vuelta_bot, make_ctx, factories, db):

@@ -755,14 +755,50 @@ class VueltaBot(commands.Cog):
             "status": "claimed"
         }
 
-        transaction_result = (
+        # Mark item claimed, only if nobody beat us to it
+        item_claim_result = (
             supabase
-            .table("vuelta_transactions")
-            .insert(transaction_record)
+            .table("vuelta_items")
+            .update({
+                "status": "claimed"
+            })
+            .eq("id", item_id)
+            .eq("status", "available")
             .execute()
         )
 
+        if not item_claim_result.data:
+            await ctx.send(
+                f"⚠️ Item #{item_id} was just claimed by someone else."
+            )
+            return
+
+        def release_item() -> None:
+            # Give the item back so someone else can claim it
+            (
+                supabase
+                .table("vuelta_items")
+                .update({
+                    "status": "available"
+                })
+                .eq("id", item_id)
+                .eq("status", "claimed")
+                .execute()
+            )
+
+        try:
+            transaction_result = (
+                supabase
+                .table("vuelta_transactions")
+                .insert(transaction_record)
+                .execute()
+            )
+        except Exception:
+            release_item()
+            raise
+
         if not transaction_result.data:
+            release_item()
             await ctx.send(
                 "⚠️ Something went wrong while claiming the item."
             )
@@ -770,17 +806,6 @@ class VueltaBot(commands.Cog):
 
         transaction = response_rows(transaction_result)[0]
         transaction_id = transaction["id"]
-
-        # Mark item claimed
-        (
-            supabase
-            .table("vuelta_items")
-            .update({
-                "status": "claimed"
-            })
-            .eq("id", item_id)
-            .execute()
-        )
 
         # Mark Circular SA marketplace route claimed
         (
