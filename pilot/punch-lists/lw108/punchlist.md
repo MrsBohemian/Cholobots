@@ -4,23 +4,23 @@ Page numbers are the PDF's page numbers. Delete, rename or reorder lines under T
 
 ## Tasks
 
-Check access to site
-Check foundation (is it level)
-Unboxing
-Familiarize with parts
-Decide how to stage parts
-Sort and stage parts
-Step 1: Floor frame (pp. 14–16)
-Step 2: Pre-assembly (pp. 17–20)
-Step 3: Corner panels (pp. 21–22)
-Step 4: Wall angle (p. 23)
-Step 5: Wall panels (pp. 24–26)
-Step 6: Door jamb (p. 27)
-Step 7: Wall channel (p. 28)
-Step 8: Gables (pp. 29–31)
-Step 9: Roof beams (pp. 32–34)
-Step 10: Roof panels (pp. 35–38)
-Step 11: Door assembly (pp. 39–43)
+- Check access to site
+- Check foundation (is it level)
+- Unboxing
+- Familiarize with parts
+- Decide how to stage parts
+- Sort and stage parts
+- Step 1: Floor frame (pp. 14–16)
+- Step 2: Pre-assembly (pp. 17–20)
+- Step 3: Corner panels (pp. 21–22)
+- Step 4: Wall angle (p. 23)
+- Step 5: Wall panels (pp. 24–26)
+- Step 6: Door jamb (p. 27)
+- Step 7: Wall channel (p. 28)
+- Step 8: Gables (pp. 29–31)
+- Step 9: Roof beams (pp. 32–34)
+- Step 10: Roof panels (pp. 35–38)
+- Step 11: Door assembly (pp. 39–43)
 
 ## Parts
 

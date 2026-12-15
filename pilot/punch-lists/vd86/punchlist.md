@@ -4,30 +4,30 @@ Page numbers are the PDF's page numbers. Delete, rename or reorder lines under T
 
 ## Tasks
 
-Check access to site
-Check foundation (is it level)
-Unboxing
-Familiarize with parts
-Decide how to stage parts
-Sort and stage parts
-Step 1: Floor Frame Assemblies (p. 14)
-Step 2: Frame Assembly (p. 15)
-Step 3: Roof Beam Assembly (p. 16)
-Step 4: Door Track Assembly (p. 17)
-Step 5: Floor Frame (p. 18)
-Step 6: Posts/Top Frames (p. 19)
-Step 7: Splice Post/Door Jamb (p. 20)
-Step 8: Studs (p. 21)
-Step 9: Side Siding (p. 22)
-Step 10: Rear/Front Siding (p. 23)
-Step 11: Gable Assemblies (p. 24)
-Step 12: Gables/Braces (p. 25)
-Step 13: Roof Beams (p. 26)
-Step 14: Right Roof Panel (p. 27)
-Step 15: Roof Assembly (p. 28)
-Step 16: Ridge Cap/Roof Trim (p. 29)
-Step 17: Door Assembly (p. 30)
-Step 18: Door Installation & Adjustment (p. 31)
+- Check access to site
+- Check foundation (is it level)
+- Unboxing
+- Familiarize with parts
+- Decide how to stage parts
+- Sort and stage parts
+- Step 1: Floor Frame Assemblies (p. 14)
+- Step 2: Frame Assembly (p. 15)
+- Step 3: Roof Beam Assembly (p. 16)
+- Step 4: Door Track Assembly (p. 17)
+- Step 5: Floor Frame (p. 18)
+- Step 6: Posts/Top Frames (p. 19)
+- Step 7: Splice Post/Door Jamb (p. 20)
+- Step 8: Studs (p. 21)
+- Step 9: Side Siding (p. 22)
+- Step 10: Rear/Front Siding (p. 23)
+- Step 11: Gable Assemblies (p. 24)
+- Step 12: Gables/Braces (p. 25)
+- Step 13: Roof Beams (p. 26)
+- Step 14: Right Roof Panel (p. 27)
+- Step 15: Roof Assembly (p. 28)
+- Step 16: Ridge Cap/Roof Trim (p. 29)
+- Step 17: Door Assembly (p. 30)
+- Step 18: Door Installation & Adjustment (p. 31)
 
 ## Parts
 

@@ -73,11 +73,11 @@ def _tasks_section(text: str) -> list[str]:
 def test_punchlist_lists_opening_then_one_line_per_step_in_page_order(golden):
     reversed_draft = golden.model_copy(update={"steps": list(reversed(golden.steps))})
     lines = _tasks_section(render_punchlist(reversed_draft, OPENING))
-    assert lines[:6] == OPENING
+    assert lines[:6] == [f"- {task}" for task in OPENING]
     assert len(lines) == 18
-    assert lines[6] == "Step 1: Floor Frame (pp. 8–11)"
-    assert lines[10] == "Step 5: Wall Panels (pp. 18–21)"
-    assert lines[17] == "Step 12: Anchoring (p. 39)"
+    assert lines[6] == "- Step 1: Floor Frame (pp. 8–11)"
+    assert lines[10] == "- Step 5: Wall Panels (pp. 18–21)"
+    assert lines[17] == "- Step 12: Anchoring (p. 39)"
 
 
 def test_punchlist_header_and_tables(golden):
@@ -173,7 +173,7 @@ def test_review_without_report_does_not_claim_a_clean_check(golden):
 def test_write_creates_both_files(golden, tmp_path):
     out = tmp_path / "run"
     write(golden, out)
-    assert _tasks_section((out / "punchlist.md").read_text())[:6] == OPENING
+    assert _tasks_section((out / "punchlist.md").read_text())[:6] == [f"- {task}" for task in OPENING]
     assert (out / "review.md").exists()
 
 
@@ -182,7 +182,7 @@ def test_write_custom_template_replaces_opening(golden, tmp_path):
     template.write_text("Only this\n")
     write(golden, tmp_path / "out", template=template)
     lines = _tasks_section((tmp_path / "out" / "punchlist.md").read_text())
-    assert lines[0] == "Only this"
+    assert lines[0] == "- Only this"
     assert len(lines) == 13
 
 
