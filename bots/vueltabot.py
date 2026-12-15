@@ -954,6 +954,12 @@ class VueltaBot(commands.Cog):
                 "⚠️ I created the trip, but I couldn't find the Transportation channel."
             )
             return
+        if not isinstance(transportation_channel, discord.abc.Messageable):
+            await ctx.send(
+                "⚠️ I created the trip, but the Transportation channel isn't a text channel, "
+                f"so I couldn't post it. A driver can still take it with `!tripclaim {gig_id}`."
+            )
+            return
 
         gig_embed = discord.Embed(
             title=f"🚗 Trip Gig #{gig_id}",
@@ -968,9 +974,7 @@ class VueltaBot(commands.Cog):
         gig_embed.add_field(name="Status", value="OPEN", inline=True)
         gig_embed.set_footer(text=f"Claim this trip with !tripclaim {gig_id}")
 
-        gig_message = await cast(
-            discord.abc.Messageable, transportation_channel
-        ).send(embed=gig_embed)
+        gig_message = await transportation_channel.send(embed=gig_embed)
         (
             supabase.table("transport_gigs")
             .update({
@@ -1051,10 +1055,8 @@ class VueltaBot(commands.Cog):
         if channel_id and message_id:
             try:
                 gig_channel = self.bot.get_channel(int(channel_id))
-                if gig_channel:
-                    gig_message = await cast(
-                        discord.abc.Messageable, gig_channel
-                    ).fetch_message(int(message_id))
+                if isinstance(gig_channel, discord.abc.Messageable):
+                    gig_message = await gig_channel.fetch_message(int(message_id))
                     if gig_message.embeds:
                         gig_embed = gig_message.embeds[0]
                         gig_embed.set_field_at(

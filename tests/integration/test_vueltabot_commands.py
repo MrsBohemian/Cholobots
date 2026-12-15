@@ -58,7 +58,8 @@ class GigChannel(discord.abc.Messageable):
         self.posted = []
         self.message = message
 
-    async def send(self, **kwargs):
+    # Subclasses Messageable so the bot's isinstance check accepts it, but records the post instead of calling Discord.
+    async def send(self, **kwargs):  # ty: ignore[incompatible-method-override]
         self.posted.append(kwargs)
         return types.SimpleNamespace(id=GIG_MESSAGE_ID)
 
