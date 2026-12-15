@@ -3656,13 +3656,18 @@ class TestForkFastForward:
 
 
 class TestBuildChecks:
-    """The post-rebase check is py_compile, plus pytest once a unit-test suite exists."""
+    """The post-rebase check is py_compile, plus pytest on tests/unit once that suite exists."""
 
-    def test_has_unit_tests_ignores_script_tests(self, tmp_path):
+    def test_has_unit_tests_counts_only_tests_unit(self, tmp_path):
+        # Script and integration tests are not the unit suite: integration needs
+        # its own pytest session (make test-integration, bug #267).
         (tmp_path / "tests" / "scripts").mkdir(parents=True)
         (tmp_path / "tests" / "scripts" / "test_x.py").write_text("")
+        (tmp_path / "tests" / "integration").mkdir()
+        (tmp_path / "tests" / "integration" / "test_y.py").write_text("")
         assert has_unit_tests(str(tmp_path)) is False
-        (tmp_path / "tests" / "test_metiche.py").write_text("")
+        (tmp_path / "tests" / "unit").mkdir()
+        (tmp_path / "tests" / "unit" / "test_metiche.py").write_text("")
         assert has_unit_tests(str(tmp_path)) is True
 
     def test_no_tests_dir_means_no_unit_tests(self, tmp_path):
@@ -3686,7 +3691,7 @@ class TestBuildChecks:
         assert len(calls) == 1
         monkeypatch.setattr("merge_train.has_unit_tests", lambda root=".": True)
         run_build_checks()
-        assert calls[-1] == f"{CHECK_PYTHON} -m pytest -q tests --ignore=tests/scripts"
+        assert calls[-1] == f"{CHECK_PYTHON} -m pytest -q tests/unit"
 
     def test_checks_use_the_project_venv_when_present(self, tmp_path):
         venv_python = tmp_path / ".venv" / "bin" / "python"
