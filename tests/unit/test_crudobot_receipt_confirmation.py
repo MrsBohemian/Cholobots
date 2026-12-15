@@ -1,6 +1,6 @@
 # ABOUTME: Pins which replies confirm or discard a pending Crudobot receipt preview, and when the preview expires.
 # ABOUTME: Pure helpers only, through the unit `crudobot` fixture; fixed aware datetimes, no wall clock.
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -54,9 +54,30 @@ def test_prune_drops_only_expired_sessions(crudobot):
 def test_preview_mentions_expiry_and_channel(crudobot):
     preview = crudobot.format_receipt_preview(
         {"project_name": "Test Receipt Job"}, "Fake Customer",
-        {"vendor": "Fake Hardware Supply", "items": []}, "r.pdf",
+        {"vendor": "Fake Hardware Supply", "items": []}, "r.pdf", date(2031, 1, 15),
     )
     save_line, cancel_line = preview.splitlines()[-2:]
 
     assert "SAVE" in save_line and "in this channel" in save_line
     assert "CANCEL" in cancel_line and "10 minutes" in cancel_line
+
+
+def _date_line(crudobot, parsed):
+    preview = crudobot.format_receipt_preview(
+        {"project_name": "Test Receipt Job"}, "Fake Customer",
+        {"vendor": "Fake Hardware Supply", "items": [], **parsed}, "r.pdf", date(2031, 1, 15),
+    )
+    return next(line for line in preview.splitlines() if line.startswith("Date:"))
+
+
+def test_preview_shows_receipt_date(crudobot):
+    assert _date_line(crudobot, {"transaction_date": "2031-01-02"}) == "Date: 2031-01-02"
+
+
+@pytest.mark.parametrize("parsed", [{}, {"transaction_date": None}, {"transaction_date": ""}])
+def test_undated_preview_names_the_date_save_will_use(crudobot, parsed):
+    # Bug #305: an undated receipt is saved with the local day, so the preview must say so.
+    line = _date_line(crudobot, parsed)
+
+    assert "2031-01-15" in line and "no date" in line
+    assert "unknown" not in line
