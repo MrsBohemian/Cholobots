@@ -35,6 +35,10 @@ package = false
 # make setup and CI install both groups; the Makefile export passes --no-default-groups so Railway's requirements.txt stays runtime-only.
 default-groups = ["dev", "manualparse"]
 
+[tool.pytest.ini_options]
+# Pinned to pytest-asyncio's future default so an upgrade cannot change async fixture loops silently (#266).
+asyncio_default_fixture_loop_scope = "function"
+
 [tool.ty]
 # Preview at the pinned ty version; no baseline, every diagnostic fails.
 # discord.py, supabase, openai, python-dotenv, pytest, pytest-asyncio and psycopg ship inline types,
