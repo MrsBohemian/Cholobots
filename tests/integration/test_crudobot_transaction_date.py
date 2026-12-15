@@ -1,5 +1,5 @@
 # ABOUTME: Regression tests for bug #16: Crudobot dates material transactions with the business-local (Chicago) day.
-# ABOUTME: Patches crudobot.local_today and checks the stored transaction_date for manual entries and undated receipts.
+# ABOUTME: Patches crudobot.local_today and checks the stored transaction_date for manual entries and undated receipts (#16, #305).
 from datetime import date
 
 import pytest
@@ -42,3 +42,20 @@ def test_undated_receipt_uses_local_date(crudobot, factories, db):
     tx, _items = crudobot.save_crudo_receipt(session)
 
     assert _stored_date(db, tx["id"]) == "2031-01-15"
+
+
+def test_undated_receipt_keeps_the_date_its_preview_showed(crudobot, factories, db):
+    # Bug #305: previewed on the 14th and saved after local midnight, it is stored under the previewed day.
+    project = factories.crudo_project(name="Test Receipt Date Job 305")
+    session = {
+        "project": project,
+        "customer_name": "Test Receipt Date Job 305 Contact",
+        "parsed": {"vendor": "Fake Supply 305", "transaction_type": "purchase", "total": 5.0, "items": []},
+        "filename": "r.pdf",
+        "sha256": "0" * 64,
+        "fallback_date": date(2031, 1, 14),
+    }
+
+    tx, _items = crudobot.save_crudo_receipt(session)
+
+    assert _stored_date(db, tx["id"]) == "2031-01-14"
