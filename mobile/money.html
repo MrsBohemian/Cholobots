@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Financial Engine</title>
+  <link rel="icon" href="assets/cholo-icon2.png" type="image/png" />
   <style>
     :root {
       --bg: #05070a;
@@ -795,7 +796,7 @@
 
   <div class="bottom-pad"></div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
   <script>
   const SUPABASE_URL = "https://pjquistiolcoqvcfmqjn.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_SrGvJETp3Bpm9i9n1wGheQ_3Ni7FdIv";
@@ -1076,12 +1077,27 @@
       };
     }
 
-    await loadImportantPlan(data);
+    if (data) {
+      await loadImportantPlan(data);
+    } else {
+      renderImportantPlan([]);
+    }
     renderExecution(execution);
   }
 
-  loadFinancialEngine();
-  setInterval(loadFinancialEngine, 60000);
+  async function refreshFinancialEngine() {
+    try {
+      await loadFinancialEngine();
+    } catch (err) {
+      console.error("Financial engine refresh failed:", err);
+      document.getElementById("status-title").textContent = "LOAD FAILED";
+      document.getElementById("status-text").textContent =
+        err?.message || "Could not load the latest objective.";
+    }
+  }
+
+  refreshFinancialEngine();
+  setInterval(refreshFinancialEngine, 60000);
   </script>
 
 </body>

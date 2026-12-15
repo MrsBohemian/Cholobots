@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Crudobot Job Costing</title>
+  <link rel="icon" href="assets/cholo-icon2.png" type="image/png" />
   <style>
     :root{
       --bg:#050403;
@@ -140,7 +141,7 @@
   <div class="foot">MONEY · WORK · CLOSEOUT</div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
 <script>
 const SUPABASE_URL = "https://pjquistiolcoqvcfmqjn.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_SrGvJETp3Bpm9i9n1wGheQ_3Ni7FdIv";
@@ -180,7 +181,7 @@ async function loadProjects(){
 
   if(projectResult.error){
     $("status").textContent = "Crudobot projects could not load: " + projectResult.error.message;
-    return;
+    return false;
   }
 
   const contacts = new Map();
@@ -208,9 +209,24 @@ async function loadProjects(){
   if(contactResult.error){
     $("status").textContent = "Projects loaded; customer names could not load: " + contactResult.error.message;
   }
+  return true;
+}
+
+function showLoadFailure(err){
+  console.error("Job reality load failed:", err);
+  $("status").textContent = "Could not reach Supabase: " + (err?.message || err) + ". Reload the page to try again.";
+  $("robotMessage").textContent = "NO SIGNAL";
 }
 
 async function loadReport(){
+  try{
+    await renderReport();
+  }catch(err){
+    showLoadFailure(err);
+  }
+}
+
+async function renderReport(){
   const projectId = $("projectSelect").value;
   if(!projectId){
     $("report").innerHTML = `<div class="card"><div class="card-body empty">No Crudobot projects saved yet.</div></div>`;
@@ -428,7 +444,12 @@ async function loadReport(){
 }
 
 (async function init(){
-  await loadProjects();
+  try{
+    if(!(await loadProjects())) return;
+  }catch(err){
+    showLoadFailure(err);
+    return;
+  }
   await loadReport();
 })();
 </script>

@@ -12,7 +12,7 @@ Static, phone-first dashboards for the [Cholobots](https://github.com/MrsBohemia
 | `time.html` | Time | weekly time blocks from `metiche_weekly` |
 | `loadbar.html` | Task Progress | `daily_tasks`, `metiche_project_tasks`, active customers |
 
-There is no build step, framework or package manager. The only dependency is `@supabase/supabase-js@2` from the jsDelivr CDN, loaded with a `<script>` tag in each page.
+There is no build step, framework or package manager. The only dependency is `@supabase/supabase-js`, pinned to 2.120.0 on the jsDelivr CDN and loaded with a `<script>` tag carrying an SRI `integrity` hash in each page; bumping the version means recomputing that hash (`curl -sL <url> | openssl dgst -sha384 -binary | openssl base64 -A`) in every page.
 
 ## Running locally
 
@@ -36,4 +36,4 @@ See the repo's [README](../README.md).
 - `index.html` — landing menu
 - `*.html` — one dashboard per page, each with inline CSS, markup and script
 - `assets/` — icons for the menu tiles and the garage map image
-- `assets/cholo-icon2.png` — the app icon
+- `assets/cholo-icon2.png` — the app icon, used as every page's favicon
