@@ -196,3 +196,36 @@ async def test_unreadable_receipt_offers_no_save(
     await find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")(_reply(ctx, "save", ctx.channel))
 
     assert _transactions(db) == []
+
+
+async def test_same_file_without_receipt_number_is_caught_as_duplicate(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    # Bug #374: a receipt with no receipt number was saved again on every scan.
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+    await listener(_reply(ctx, "save", ctx.channel))
+    assert len(_transactions(db)) == 1
+
+    attachment = FakeAttachment("r-again.pdf", "application/pdf", b"%PDF-1.4 test")
+    again = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_A, attachments=[attachment])
+    await crudo_bot.get_command("crudoreceipt").callback(again, project_query="Test Receipt Job 51")
+
+    assert _session_key(bot_modules) not in bot_modules["crudobot"].receipt_parse_sessions
+    assert "already saved" in again.channel.sent[-1]
+    await listener(_reply(again, "save", again.channel))
+    assert len(_transactions(db)) == 1
+
+
+async def test_different_file_without_receipt_number_is_not_a_duplicate(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+    await listener(_reply(ctx, "save", ctx.channel))
+
+    attachment = FakeAttachment("other.pdf", "application/pdf", b"%PDF-1.4 another receipt")
+    again = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_A, attachments=[attachment])
+    await crudo_bot.get_command("crudoreceipt").callback(again, project_query="Test Receipt Job 51")
+
+    assert _session_key(bot_modules) in bot_modules["crudobot"].receipt_parse_sessions
