@@ -233,7 +233,8 @@ def insert_metiche_weekly(row: Dict[str, Any]) -> None:
         "task_summary_json": json.loads(row.get("task_summary_json") or "{}"),
         "quarterly_goals_json": json.loads(row.get("quarterly_goals_json") or "[]"),
         "yearly_goals_json": json.loads(row.get("yearly_goals_json") or "[]"),
-        "wants_accountant": bool(row.get("wants_accountant")),
+        # The metiche_weekly column predates the body-double question and kept its old name.
+        "wants_accountant": bool(row.get("wants_bodydouble")),
     }
 
     supabase.table("metiche_weekly").insert(payload).execute()

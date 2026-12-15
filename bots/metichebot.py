@@ -1444,6 +1444,38 @@ def sync_ping_focus(
     )
 #----------Behavior Identification/Reprogramming---------
 
+MDICE_REASON_TTL = timedelta(minutes=10)
+
+
+def mdice_key(channel_id: int, user_id: int) -> Tuple[int, int]:
+    return (channel_id, user_id)
+
+
+def mdice_expired(entry: Dict[str, Any], now: datetime) -> bool:
+    return now - entry["created_at"] >= MDICE_REASON_TTL
+
+
+def mdice_reason_target(
+    waiting: Dict[Tuple[int, int], Dict[str, Any]],
+    message: discord.Message,
+    now: datetime,
+) -> Optional[Tuple[int, int]]:
+    """Key of the !mdice entry this message answers, or None.
+
+    Only the same user in the same channel answers, never with a `!` command,
+    and an entry older than MDICE_REASON_TTL is dropped instead.
+    """
+    key = mdice_key(message.channel.id, message.author.id)
+    entry = waiting.get(key)
+    if entry is None:
+        return None
+    if mdice_expired(entry, now):
+        waiting.pop(key, None)
+        return None
+    if message.content.startswith("!"):
+        return None
+    return key
+
 def save_mdice_entry(
     person,
     statement,
@@ -2462,7 +2494,7 @@ def register_metiche(bot: commands.Bot):
     global metiche_instance
     metiche_instance = MeticheManager(bot)
     
-    mdice_waiting = {}
+    mdice_waiting: Dict[Tuple[int, int], Dict[str, Any]] = {}
     
     async def push_daily_tasks_to_calendar(ctx: commands.Context, session: TimeSession):
         metiche = get_metiche()
@@ -3459,7 +3491,7 @@ def register_metiche(bot: commands.Bot):
     
             "**Planning**\n"
             "`!mengine` — save the current financial gap and execution objective\n"
-            "`!mplan` — show the current financial objective and Handley Man schedule\n"
+            "`!mplan` — show the current financial objective and your schedule\n"
             "`!mschedule` — add/change/replace weekly schedule\n"
             "`!mgoals` — save quarterly and yearly goals\n"
             "`!mtasks Customer Name` — show or start a customer's project task list\n\n"
@@ -3602,18 +3634,20 @@ def register_metiche(bot: commands.Bot):
             return
         execution = financial_execution_from_plan(plan)
         calendar_json = ensure_calendar(plan.get("calendar_json"))
-        lines = [format_financial_execution_summary(execution), "", format_person_schedule("Handley Man", calendar_json.get("Handley Man", {}))]
+        person = get_person_from_discord(ctx.author.id)
+        lines = [format_financial_execution_summary(execution), "", format_person_schedule(person, calendar_json.get(person, {}))]
         await ctx.send("\n".join(lines))
 
     @bot.command(name="mdice")
     async def mdice(ctx: commands.Context, person: str, *, statement: str):
-        mdice_waiting[ctx.author.id] = {
+        mdice_waiting[mdice_key(ctx.channel.id, ctx.author.id)] = {
             "person": person,
             "statement": statement,
-            "channel_id": ctx.channel.id,
+            "created_at": local_now(),
         }
 
-        await ctx.send("¿Por qué dice?")
+        minutes = int(MDICE_REASON_TTL.total_seconds() // 60)
+        await ctx.send(f"¿Por qué dice? Contéstame aquí en {minutes} minutos.")
         
     @bot.command(name="mping")
     async def mping(ctx, interval: str):
@@ -4424,9 +4458,10 @@ def register_metiche(bot: commands.Bot):
         if message.author.bot:
             return
             
-        if message.author.id in mdice_waiting:
+        mdice_target = mdice_reason_target(mdice_waiting, message, local_now())
+        if mdice_target is not None:
 
-            pending = mdice_waiting[message.author.id]
+            pending = mdice_waiting[mdice_target]
 
             try:
                 save_mdice_entry(
@@ -4445,7 +4480,7 @@ def register_metiche(bot: commands.Bot):
                 await safe_send(message.channel, listener_failure_reply("metiche_mdice", ref), ref)
                 return
 
-            mdice_waiting.pop(message.author.id, None)
+            mdice_waiting.pop(mdice_target, None)
 
             await message.channel.send(
                 f"📝 Logged reprogramming entry for {pending['person']}."

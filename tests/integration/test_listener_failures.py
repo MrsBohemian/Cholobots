@@ -102,7 +102,8 @@ async def test_mdice_save_failure_keeps_prompt_pending(
     await metiche_bot.get_command("mdice").callback(ctx, "Daniel", statement="too tired")
     listener = get_listener(metiche_bot, "metiche_time_listener")
     pending = listener.__closure__[listener.__code__.co_freevars.index("mdice_waiting")].cell_contents
-    before = copy.deepcopy(pending[AUTHOR_ID])
+    key = metiche.mdice_key(CHANNEL_ID, AUTHOR_ID)
+    before = copy.deepcopy(pending[key])
 
     def boom(*args, **kwargs):
         raise RuntimeError("db down")
@@ -118,13 +119,13 @@ async def test_mdice_save_failure_keeps_prompt_pending(
     assert found
     assert "db down" not in sent[0]
     assert f"[LISTENER ERROR ref={found.group(1)}]" in capsys.readouterr().err
-    assert pending[AUTHOR_ID] == before
+    assert pending[key] == before
 
     monkeypatch.setattr(metiche, "save_mdice_entry", real_save)
     retry = _message("long week")
     await listener(retry)
 
-    assert AUTHOR_ID not in pending
+    assert key not in pending
     rows = db.table("metiche_reprogramming_logs").select("reason").eq("reason", "long week").execute().data
     assert len(rows) == 1
 
