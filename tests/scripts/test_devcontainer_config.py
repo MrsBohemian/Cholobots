@@ -151,3 +151,10 @@ def test_nothing_from_you_thon_remains():
             text = path.read_text().lower()
             for word in banned:
                 assert word not in text, f"{word!r} found in {path.name}"
+
+
+def test_host_docker_internal_resolves_on_linux_hosts(config, dockerfile):
+    # The inner daemon's registry mirror is http://host.docker.internal:6000. Docker Desktop resolves that
+    # name itself; Docker on Linux only does with this host-gateway mapping (bug #202).
+    assert "host.docker.internal:6000" in dockerfile
+    assert "--add-host=host.docker.internal:host-gateway" in config.get("runArgs", [])
