@@ -15,6 +15,7 @@ import discord
 from discord.ext import commands
 from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionUserMessageParam
 from openai.types.shared_params import ResponseFormatJSONSchema
+from postgrest.exceptions import APIError
 from bots.chismebot import insert_contact_note
 from bots.errors import listener_failure_reply, log_failure, new_ref, safe_send
 from config import AI_SETTINGS, client
@@ -2020,6 +2021,14 @@ def register_crudo(bot: commands.Bot) -> None:
         try:
             tx, items = save_crudo_receipt(session)
         except Exception as exc:
+            # Another preview of the same file was saved first (unique project_id, file_sha256).
+            # The transaction insert is the first write, so nothing landed.
+            if isinstance(exc, APIError) and exc.code == "23505":
+                receipt_parse_sessions.pop(key, None)
+                await message.channel.send(
+                    "⚠️ This same receipt file is already saved to this project, compa. Nothing new was saved."
+                )
+                return
             ref = new_ref()
             log_failure(
                 ref, "crudobot receipt save", message.author, message.author.id,

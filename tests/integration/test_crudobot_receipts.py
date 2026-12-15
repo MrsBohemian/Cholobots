@@ -229,3 +229,22 @@ async def test_different_file_without_receipt_number_is_not_a_duplicate(
     await crudo_bot.get_command("crudoreceipt").callback(again, project_query="Test Receipt Job 51")
 
     assert _session_key(bot_modules) in bot_modules["crudobot"].receipt_parse_sessions
+
+
+async def test_two_previews_of_same_file_save_only_once(
+    crudo_bot, bot_modules, make_ctx, factories, db, monkeypatch
+):
+    ctx = await _parse_receipt(crudo_bot, bot_modules, make_ctx, factories, monkeypatch)
+    listener = find_listener(crudo_bot, "handle_crudobot_receipt_confirmation")
+    attachment = FakeAttachment("r.pdf", "application/pdf", b"%PDF-1.4 test")
+    other = make_ctx(author_id=AUTHOR_ID, channel_id=CHANNEL_B, attachments=[attachment])
+    await crudo_bot.get_command("crudoreceipt").callback(other, project_query="Test Receipt Job 51")
+    other_key = bot_modules["crudobot"].receipt_session_key(CHANNEL_B, AUTHOR_ID)
+    assert other_key in bot_modules["crudobot"].receipt_parse_sessions
+
+    await listener(_reply(ctx, "save", ctx.channel))
+    await listener(_reply(other, "save", other.channel))
+
+    assert len(_transactions(db)) == 1
+    assert "already saved" in other.channel.sent[-1]
+    assert other_key not in bot_modules["crudobot"].receipt_parse_sessions
