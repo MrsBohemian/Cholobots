@@ -599,7 +599,7 @@ def discover_epic_prs(epic_ref, project_id=39):
     deps = read_epic_dependencies(epic_ref, project_id)
 
     rc, stdout, stderr = run_cmd(
-        gh_cmd(f"pr list --state open --json number,title,headRefName,body,isDraft --limit {EPIC_PR_LIST_LIMIT}"),
+        gh_cmd(f"pr list --state open --json number,title,headRefName,baseRefName,body,isDraft --limit {EPIC_PR_LIST_LIMIT}"),
         check=False,
     )
     if rc != 0:
@@ -673,6 +673,9 @@ def discover_epic_prs(epic_ref, project_id=39):
             "title": pr["title"],
             "branch": pr["headRefName"],
             "body": pr.get("body", "") or "",
+            # The base marks a stacked PR, and names the parent a stacked
+            # child is later rebased past (bug #264).
+            "base": pr.get("baseRefName", "") or "",
         }
         for pr in ordered
     ]
@@ -1832,9 +1835,11 @@ def process_pr(sm, index, target, state_path):
         if child_index is not None:
             # The sticky `stacked` flag is owned by enqueue, not the sweep: a
             # queued child necessarily had base != target when enqueued, so
-            # StateManager.init already recorded it. The sweep only updates
-            # the base to reflect the retarget it just performed.
-            sm.update_pr(child_index, base=target)
+            # StateManager.init already recorded it. The sweep updates the base
+            # to reflect the retarget it just performed, and remembers this PR's
+            # branch as the child's parent so the child's own rebase can skip
+            # this PR's pre-rebase commits (bug #264).
+            sm.update_pr(child_index, base=target, stacked_on=branch)
 
     # 3h. Merge the PR. --auto tolerates a required check that is still running
     # from a push made moments earlier (a bare merge is rejected by branch

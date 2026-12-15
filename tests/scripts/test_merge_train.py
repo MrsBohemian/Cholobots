@@ -513,14 +513,15 @@ def _epic_json(description):
     )
 
 
-def _open_prs_payload(entries, drafts=()):
-    """Build a `gh pr list --json number,title,headRefName,body,isDraft` payload."""
+def _open_prs_payload(entries, drafts=(), bases=None):
+    """Build a `gh pr list --json number,title,headRefName,baseRefName,body,isDraft` payload."""
     return json.dumps(
         [
             {
                 "number": number,
                 "title": title,
                 "headRefName": branch,
+                "baseRefName": (bases or {}).get(number, "main"),
                 "body": body,
                 "isDraft": number in drafts,
             }
@@ -540,15 +541,18 @@ class TestDiscoverEpicPrs:
                 (33, "feat: grandchild (#300)", "feature/grandchild-300", "Story #300"),
                 (22, "feat: child (#200)", "feature/child-200", "Story #200"),
                 (11, "feat: root (#100)", "feature/root-100", "Story #100"),
-            ]), "")),
+            ], bases={22: "feature/root-100", 33: "feature/child-200"}), "")),
         ])
         monkeypatch.setattr("merge_train.run_cmd", fake_cmd)
 
         queue = discover_epic_prs(2752)
 
         assert [pr["number"] for pr in queue] == [11, 22, 33]
-        assert all(set(pr) == {"number", "title", "branch", "body"} for pr in queue)
+        assert all(set(pr) == {"number", "title", "branch", "body", "base"} for pr in queue)
         assert queue[0]["branch"] == "feature/root-100"
+        # The base marks the stacked PRs and names the parent each one is
+        # rebased past once that parent lands (bug #264).
+        assert [pr["base"] for pr in queue] == ["main", "feature/root-100", "feature/child-200"]
 
     def test_uses_epic_flag_for_taiga_lookup(self, monkeypatch):
         """The lookup must ask for an epic — a user-story lookup 404s on an epic ref."""
@@ -3146,6 +3150,31 @@ class TestSweptChildrenPersistence:
         # Merged successfully, so the children are correctly at target and the
         # bookkeeping is no longer needed.
         assert sm.state["prs"][0]["sweptChildren"] == []
+
+    def test_sweep_records_the_parent_branch_on_the_child(self, monkeypatch, tmp_path):
+        """A child enqueued without its base still learns which parent it was
+        stacked on, so its own rebase can skip the parent's commits (bug #264)."""
+        state_path = str(tmp_path / "state.json")
+        sm = StateManager(state_path)
+        sm.init(
+            [
+                {"number": 42, "title": "Fix #42 foo", "branch": "feature/foo-42", "body": "Story #42"},
+                {"number": 99, "title": "Child of #42", "branch": "feature/child-99"},
+            ],
+            target="main",
+        )
+        responses = [
+            ("gh pr list --base feature/foo-42 --state open", (0, "99", "")),
+            ("gh pr edit 99 --base main", (0, "", "")),
+        ] + _merge_path_responses(["OPEN", "MERGED"])
+        fake_cmd, _ = _fake_run_cmd(responses)
+        monkeypatch.setattr("merge_train.run_cmd", fake_cmd)
+        monkeypatch.setattr("merge_train.time.sleep", lambda s: None)
+
+        assert process_pr(sm, 0, "main", state_path) == EXIT_OK
+
+        assert sm.state["prs"][1]["base"] == "main"
+        assert sm.state["prs"][1]["stackedOn"] == "feature/foo-42"
 
     def test_resume_restores_children_swept_by_a_prior_invocation(self, monkeypatch, tmp_path):
         """Simulates: a prior run swept child #99 onto target, then crashed
