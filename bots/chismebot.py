@@ -273,10 +273,13 @@ def format_match_list(matches: List[Row]) -> str:
 # ------------------------------------------------------------
 
 def _journal_for(contact_id: Any) -> Optional[Row]:
+    # Oldest first, the journal the bug #378 migration keeps when it merges a contact's duplicates.
     existing = response_rows(
         supabase.table("chisme_journals")
         .select("*")
         .eq("contact_id", contact_id)
+        .order("created_at")
+        .order("id")
         .limit(1)
         .execute()
     )

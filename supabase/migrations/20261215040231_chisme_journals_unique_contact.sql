@@ -9,8 +9,9 @@ begin;
 
 -- Bots may be writing while this runs: hold off journal and note writes (reads still work) until the
 -- constraint is in, so a journal added after the snapshot cannot fail it and a note added to a
--- journal being merged cannot be cascaded away with it.
-lock table public.chisme_journals, public.chisme_notes in share row exclusive mode;
+-- journal being merged cannot be cascaded away with it. Notes first: a note insert locks chisme_notes
+-- and then chisme_journals (its foreign key), and the same order cannot deadlock with it.
+lock table public.chisme_notes, public.chisme_journals in share row exclusive mode;
 
 create temporary table chisme_journal_merge as
 select id,
