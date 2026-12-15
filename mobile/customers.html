@@ -1296,7 +1296,7 @@ function renderFridge() {
           <button class="temp-cool" onclick="changeTemperature(-10)">Cool -10°</button>
           <button class="temp-warm" onclick="changeTemperature(10)">Warm +10°</button>
           <button class="temp-archive" onclick="setTemperature(0, false)">Archive 0°</button>
-          <button class="temp-stop" onclick="setTemperature(-10, false)">Do not pursue -10°</button>
+          <button class="temp-stop" onclick="setTemperature(-10, true)">Do not pursue -10°</button>
         </div>
 
         <div id="tempMessage" class="temp-message"></div>
