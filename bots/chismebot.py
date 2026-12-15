@@ -716,6 +716,21 @@ async def clear_sessions_or_stop(ctx) -> bool:
     return True
 
 
+CANCEL_WORDS = frozenset({"cancel", "stop", "nevermind", "never mind"})
+
+
+def is_cancel_word(user_id: int, content: str) -> bool:
+    """A bare cancel word that ends this user's open Chismebot flow.
+
+    Nobody else's message counts (it may be meant for another bot), and a lead capture takes every
+    line but `cancel` as a note, so a note that is just "stop" or "nevermind" is kept.
+    """
+    word = content.strip().lower()
+    if user_id in lead_sessions:
+        return word == "cancel"
+    return word in CANCEL_WORDS and any(user_id in store for store, _ in SESSION_FLOWS)
+
+
 # Session stores in the order the on_message listener checks them, with the noun used in failure replies.
 SESSION_FLOWS: List[Tuple[Dict[int, Session], str]] = [
     (lead_processing_sessions, "lead"),
@@ -1146,8 +1161,8 @@ def register_chisme(bot: commands.Bot) -> None:
             "`!cremove Name`\n"
             "Take a project out of the Oven with follow-up notes.\n\n"
 
-            "🛑 `!cancel`\n"
-            "Drop whatever Chismebot flow you're in the middle of."
+            "🛑 `!cancel` (or `!stop`)\n"
+            "Drop whatever Chismebot flow you have open. Inside a flow, a plain `cancel` works too."
         )
 
     @bot.command(name="leads")
@@ -1573,7 +1588,7 @@ def register_chisme(bot: commands.Bot) -> None:
             "6. Other"
         )
 
-    @bot.command(name="cancel")
+    @bot.command(name="cancel", aliases=["stop"])
     async def cancel_workflow(ctx):
         try:
             cleared = await clear_user_sessions(ctx.author.id, discard_lead_capture=True)
@@ -1607,22 +1622,17 @@ def register_chisme(bot: commands.Bot) -> None:
         if message.author.bot:
             return
     
-        content = message.content.strip()
-    
-        if content.lower() in {"cancel", "!cancel", "stop", "!stop", "nevermind", "never mind"}:
+        # `!cancel` and `!stop` belong to the cancel command, so the listener stays out of every `!` message.
+        if message.content.startswith("!"):
+            return
+
+        if is_cancel_word(message.author.id, message.content):
             try:
                 cleared = await clear_user_sessions(message.author.id, discard_lead_capture=True)
             except LeadCaptureNotClosed:
                 await message.channel.send(LEAD_CAPTURE_STILL_OPEN)
                 return
             await message.channel.send(cancel_reply(cleared))
-    
-            return
-    
-        if message.content.startswith("!"):
-            return
-
-        if message.content.startswith("!"):
             return
 
         # Interactive Lead Inbox / processing workflow

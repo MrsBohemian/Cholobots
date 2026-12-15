@@ -277,11 +277,6 @@ def _fake_commands(**owners):
     return found
 
 
-@pytest.mark.parametrize("typed", ["stop", "Stop", "CANCEL", "cancel"])
-def test_not_found_silent_for_listener_words(typed):
-    assert _errors().not_found_reply(typed, _fake_commands(mtoday="metichebot")) is None
-
-
 @pytest.mark.parametrize("typed", ["!", "100", "?!", ""])
 def test_not_found_silent_without_letters(typed):
     assert _errors().not_found_reply(typed, _fake_commands(mtoday="metichebot")) is None
@@ -417,15 +412,6 @@ async def test_command_not_found_suggests(capsys):
 
 
 @pytest.mark.asyncio
-async def test_command_not_found_for_listener_word_sends_nothing():
-    from discord.ext import commands
-
-    ctx = _FakeCtx(invoked_with="Stop", all_commands=_fake_commands(mtoday="metichebot"))
-    await _errors().handle_command_error(ctx, commands.CommandNotFound("x"))
-    assert ctx.sent == []
-
-
-@pytest.mark.asyncio
 async def test_command_with_own_error_handler_sends_nothing(capsys):
     from discord.ext import commands
 
@@ -512,6 +498,8 @@ def test_saved_time_block_reply_tells_user_not_to_resend():
     assert "saved" in text and "twice" in text and "abcdef" in text
 
 
-def test_bang_nevermind_is_not_a_listener_word():
-    # Chismebot's listener returns on any `!` message that is not !cancel/!stop, so !nevermind gets one reply only.
-    assert _errors().not_found_reply("nevermind", {}) is not None
+@pytest.mark.parametrize("typed", ["nevermind", "Stop"])
+def test_bang_cancel_words_get_a_reply(typed):
+    # Chismebot's listener stays out of every `!` message (bug #9), so this reply is the only one;
+    # the real bot registers `!cancel`/`!stop` as a command and never gets here for those.
+    assert _errors().not_found_reply(typed, {}) is not None

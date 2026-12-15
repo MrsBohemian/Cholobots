@@ -188,8 +188,6 @@ def bad_argument_reply(owner: str, command: commands.Command, param: commands.Pa
 
 # 0.75 is the design value: it catches one-letter slips on 5+ letter names (mtody) without pairing unrelated short names.
 SUGGEST_CUTOFF = 0.75
-# Words Chismebot's session listener already answers, so a reply here would be a second one.
-LISTENER_WORDS = frozenset({"stop", "cancel"})  # the listener also takes bare "nevermind"/"never mind", but never with a `!`
 
 
 def suggest_command(name: str, candidates: Iterable[str], cutoff: float = SUGGEST_CUTOFF) -> str | None:
@@ -198,7 +196,7 @@ def suggest_command(name: str, candidates: Iterable[str], cutoff: float = SUGGES
 
 
 def not_found_reply(name: str, all_commands: Mapping[str, commands.Command]) -> str | None:
-    if name.lower() in LISTENER_WORDS or not any(ch.isalpha() for ch in name):
+    if not any(ch.isalpha() for ch in name):
         return None
     shown = _inline(name, 100)
     match = suggest_command(name, all_commands)
