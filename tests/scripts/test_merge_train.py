@@ -1893,10 +1893,11 @@ class TestChildSweepAndMergeMethod:
         assert sm.state["prs"][0]["stacked"] is False
         assert calls[merge_index] == gh_cmd("pr merge 42 --merge --auto")
 
-    def test_sweep_leaves_child_stacked_flag_alone(self, monkeypatch, tmp_path):
-        """The sweep only writes `base`; it must never touch `stacked` -- that
-        flag is owned by enqueue (spike #2801). Seeding it False here and
-        expecting it to survive the sweep is the regression test for #2808."""
+    def test_sweep_marks_queued_child_stacked(self, monkeypatch, tmp_path):
+        """Bug #262: epic discovery records no base, so a queued child starts
+        with stacked=False. The sweep moves it off its parent's branch, so it
+        records the child as stacked along with the new base, and persists
+        both."""
         state_path = str(tmp_path / "state.json")
         sm = _make_sm_with_child(state_path)
         sm.update_pr(1, stacked=False)
@@ -1911,8 +1912,52 @@ class TestChildSweepAndMergeMethod:
         result = process_pr(sm, 0, "main", state_path)
 
         assert result == EXIT_OK
-        assert sm.state["prs"][1]["stacked"] is False
+        assert sm.state["prs"][1]["stacked"] is True
         assert sm.state["prs"][1]["base"] == "main"
+        with open(state_path) as f:
+            persisted = json.load(f)
+        assert persisted["prs"][1]["stacked"] is True
+        assert persisted["prs"][1]["base"] == "main"
+
+    def test_child_swept_by_parent_arms_merge_when_reached(self, monkeypatch, tmp_path):
+        """Bug #262 end to end: a child enqueued without a base (epic mode) is
+        swept onto main while its parent is processed; when the queue reaches
+        it, its live base is already main, and it must still arm --merge."""
+        state_path = str(tmp_path / "state.json")
+        sm = StateManager(state_path)
+        sm.init(
+            [
+                {"number": 42, "title": "Fix #42 foo", "branch": "feature/foo-42", "body": "Story #42"},
+                {"number": 99, "title": "Child of #42", "branch": "feature/child-99", "body": "Story #99"},
+            ],
+            target="main",
+        )
+        assert sm.state["prs"][1]["stacked"] is False
+        parent_responses = [
+            ("gh pr list --base feature/foo-42 --state open", (0, "99", "")),
+            ("gh pr edit 99 --base main", (0, "", "")),
+        ] + _merge_path_responses(["OPEN", "MERGED"])
+        fake_cmd, _ = _fake_run_cmd(parent_responses)
+        monkeypatch.setattr("merge_train.run_cmd", fake_cmd)
+        monkeypatch.setattr("merge_train.time.sleep", lambda s: None)
+        assert process_pr(sm, 0, "main", state_path) == EXIT_OK
+
+        resumed = StateManager(state_path)
+        resumed.load()
+        assert resumed.state["currentIndex"] == 1
+        # The canned happy path is written for PR 42; point it at the child.
+        child_responses = [
+            (sub.replace("pr view 42", "pr view 99").replace("feature/foo-42", "feature/child-99"), result)
+            for sub, result in _merge_path_responses(["OPEN", "MERGED"])
+        ]
+        child_responses[1] = _pr_view_response("OPEN", "main", pr_num=99)
+        fake_cmd, calls = _fake_run_cmd(child_responses)
+        monkeypatch.setattr("merge_train.run_cmd", fake_cmd)
+
+        assert process_pr(resumed, 1, "main", state_path) == EXIT_OK
+
+        merge_calls = [c for c in calls if "gh pr merge" in c]
+        assert merge_calls == [gh_cmd("pr merge 99 --merge --auto")]
 
     def test_child_matching_own_pr_number_is_skipped(self, monkeypatch, tmp_path):
         state_path = str(tmp_path / "state.json")
@@ -3508,8 +3553,8 @@ class TestProcessPrRetarget:
 class TestSweepDocstringsMatchBehaviour:
     """The sweep's prose must describe the code as it is.
 
-    The sweep writes only `base`; the sticky `stacked` flag is owned by
-    enqueue. And who deletes the branch decides the outcome: GitHub's own
+    The sweep writes a queued child's new `base` and marks it `stacked`
+    (bug #262). And who deletes the branch decides the outcome: GitHub's own
     delete_branch_on_merge retargets open children and leaves them open,
     while a client-side deletion closes them (#2801).
     """

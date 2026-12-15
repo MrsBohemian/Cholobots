@@ -1853,13 +1853,15 @@ def process_pr(sm, index, target, state_path):
         sm.add_swept_child(index, child)
         child_index = sm.index_of(child)
         if child_index is not None:
-            # The sticky `stacked` flag is owned by enqueue, not the sweep: a
-            # queued child necessarily had base != target when enqueued, so
-            # StateManager.init already recorded it. The sweep updates the base
-            # to reflect the retarget it just performed, and remembers this PR's
-            # branch as the child's parent so the child's own rebase can skip
-            # this PR's pre-rebase commits (bug #264).
-            sm.update_pr(child_index, base=target, stacked_on=branch)
+            # A child swept off this PR's branch was stacked, so the sweep sets
+            # the sticky flag with the new base in one write (bug #262).
+            # Enqueue cannot be relied on for it: epic discovery records no
+            # base, so every PR it queues starts with stacked=False, and once
+            # the sweep has moved the child, process_pr reads base == target
+            # when the queue reaches it and would arm --squash. The same write
+            # remembers this PR's branch as the child's parent so the child's
+            # own rebase can skip this PR's pre-rebase commits (bug #264).
+            sm.update_pr(child_index, base=target, stacked=True, stacked_on=branch)
 
     # 3h. Merge the PR. --auto tolerates a required check that is still running
     # from a push made moments earlier (a bare merge is rejected by branch
