@@ -96,8 +96,3 @@ def config_module(monkeypatch):
 @pytest.fixture
 def metichebot(monkeypatch):
     yield from _import_bot(monkeypatch, "bots.metichebot")
-
-
-@pytest.fixture
-def obijuan(monkeypatch):
-    yield from _import_bot(monkeypatch, "bots.obijuan")
