@@ -20,7 +20,7 @@ supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 TRANSPORTATION_CHANNEL_ID = int(os.getenv("TRANSPORTATION_CHANNEL_ID", "0"))
 
-# Public bucket for listing photos (migration 20261215011014_vuelta_photos_bucket).
+# Public bucket for listing photos (migration 20261217180000_vuelta_photos_bucket).
 # Discord attachment links are signed and expire, so they are never stored (bug #13).
 ITEM_PHOTO_BUCKET = "vuelta-photos"
 ITEM_PHOTO_MAX_BYTES = 25 * 1024 * 1024  # the bucket's file_size_limit
