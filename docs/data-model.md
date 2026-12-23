@@ -70,7 +70,7 @@ erDiagram
     chisme_notes }o--o| chisme_leads : "source_lead_id"
     chisme_leads }o--o| chisme_contacts : "contact_id"
     chisme_opportunities }o--o| chisme_contacts : "contact_id"
-    chisme_opportunities }o--o| chisme_leads : "lead_id"
+    chisme_opportunities |o--o| chisme_leads : "lead_id"
 ```
 
 ## Jobs and job costing (Crudobot)

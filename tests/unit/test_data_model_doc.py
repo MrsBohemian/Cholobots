@@ -22,6 +22,29 @@ _BASELINE_FK = re.compile(
 _ALTER_STATEMENT = re.compile(r"alter\s+table\s+(?:if\s+exists\s+)?public\.(\w+)(.*?);", re.I | re.S)
 _INLINE_REFERENCE = re.compile(r"references\s+public\.(\w+)", re.I)
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+_SOLID_RELATION = re.compile(
+    r'^\s*(\w+)\s+([|}][o|])--([o|][|{])\s+(\w+)\s*:\s*"(\w+)"\s*$', re.M
+)
+_BASELINE_FK_COLUMN = re.compile(
+    r'ALTER TABLE ONLY "public"\."(\w+)"\s+ADD CONSTRAINT "[^"]+" FOREIGN KEY \("(\w+)"\) '
+    r'REFERENCES "public"\."(\w+)"'
+)
+_ADDED_FK_COLUMN = re.compile(r"add\s+column\s+(?:if\s+not\s+exists\s+)?(\w+)\s+[^,;]*?references\s+public\.(\w+)", re.I)
+_CREATE_TABLE = re.compile(
+    r'create\s+table\s+(?:if\s+not\s+exists\s+)?(?:"?public"?\.)?"?(\w+)"?\s*\((.*?)\n\);', re.I | re.S
+)
+_COLUMN_LINE = re.compile(r'^\s*"?(\w+)"?\s+(.*?),?\s*$', re.M)
+_ADD_COLUMN = re.compile(r"add\s+column\s+(?:if\s+not\s+exists\s+)?(\w+)\s+([^,;]*)", re.I)
+_SET_NOT_NULL = re.compile(r"alter\s+column\s+(\w+)\s+(set|drop)\s+not\s+null", re.I)
+_UNIQUE_KEY = re.compile(
+    r'ALTER TABLE (?:ONLY )?"?(?:public"?\.)"?(\w+)"?\s+ADD CONSTRAINT "?\w+"?\s+(?:UNIQUE|PRIMARY KEY)\s*\(("?\w+"?(?:,\s*"?\w+"?)*)\)',
+    re.I,
+)
+_UNIQUE_INDEX = re.compile(
+    r'create\s+unique\s+index\s+(?:if\s+not\s+exists\s+)?"?\w+"?\s+on\s+(?:only\s+)?"?(?:public"?\.)"?(\w+)"?'
+    r'(?:\s+using\s+"?\w+"?)?\s*\(([^)]*)\)',
+    re.I,
+)
 
 
 def migrations_sql():
@@ -35,6 +58,47 @@ def foreign_key_pairs(sql):
         for ref in _INLINE_REFERENCE.finditer(statement.group(2)):
             pairs.add(frozenset((statement.group(1), ref.group(1))))
     return pairs
+
+
+def foreign_key_columns(sql):
+    """{(child table, FK column): parent table} for every single-column foreign key."""
+    fks = {(child, column): parent for child, column, parent in _BASELINE_FK_COLUMN.findall(sql)}
+    for statement in _ALTER_STATEMENT.finditer(sql):
+        for column, parent in _ADDED_FK_COLUMN.findall(statement.group(2)):
+            fks[(statement.group(1), column)] = parent
+    return fks
+
+
+def not_null_columns(sql):
+    """(table, column) pairs that are NOT NULL once every migration has run."""
+    required = set()
+    for table, body in _CREATE_TABLE.findall(sql):
+        for column, rest in _COLUMN_LINE.findall(body):
+            if column.upper() == "CONSTRAINT":
+                continue
+            if re.search(r"\bnot\s+null\b|\bprimary\s+key\b", rest, re.I):
+                required.add((table, column))
+    for statement in _ALTER_STATEMENT.finditer(sql):
+        table, body = statement.group(1), statement.group(2)
+        for column, rest in _ADD_COLUMN.findall(body):
+            if re.search(r"\bnot\s+null\b|\bprimary\s+key\b", rest, re.I):
+                required.add((table, column))
+        for column, action in _SET_NOT_NULL.findall(body):
+            if action.lower() == "set":
+                required.add((table, column))
+            else:
+                required.discard((table, column))
+    return required
+
+
+def single_column_unique(sql):
+    """(table, column) pairs covered by a one-column UNIQUE or PRIMARY KEY constraint or unique index."""
+    unique = set()
+    for table, columns in _UNIQUE_KEY.findall(sql) + _UNIQUE_INDEX.findall(sql):
+        names = [c.strip().strip('"') for c in columns.split(",")]
+        if len(names) == 1:
+            unique.add((table, names[0]))
+    return unique
 
 
 def er_diagrams(doc):
@@ -102,6 +166,42 @@ def test_every_foreign_key_is_drawn():
     }
     undrawn = sorted(" / ".join(sorted(p)) for p in foreign_key_pairs(migrations_sql()) - solid)
     assert not undrawn, f"foreign keys not drawn as a solid line: {undrawn}"
+
+
+def test_parsers_read_nullability_and_uniqueness():
+    sql = migrations_sql()
+    required, unique = not_null_columns(sql), single_column_unique(sql)
+    assert ("crudo_projects", "contact_id") in required
+    assert ("chisme_opportunities", "lead_id") not in required
+    assert ("chisme_opportunities", "lead_id") in unique
+    assert ("chisme_active", "contact_id") in unique
+    assert ("chisme_notes", "source_lead_id") not in unique
+    assert foreign_key_columns(sql)[("chisme_notes", "source_lead_id")] == "chisme_leads"
+
+
+def test_solid_er_line_ends_match_the_schema():
+    """Child end |o iff the FK column is unique on its own; parent end || iff it is NOT NULL."""
+    sql = migrations_sql()
+    fks, required, unique = foreign_key_columns(sql), not_null_columns(sql), single_column_unique(sql)
+    wrong = []
+    for diagram in er_diagrams(read_doc()):
+        for child, child_end, parent_end, parent, column in _SOLID_RELATION.findall(diagram):
+            line = f"{child} {child_end}--{parent_end} {parent} : {column}"
+            if fks.get((child, column)) != parent:
+                wrong.append(f"{line} (no FK {child}.{column} -> {parent})")
+                continue
+            want_child = "|o" if (child, column) in unique else "}o"
+            want_parent = "||" if (child, column) in required else "o|"
+            if (child_end, parent_end) != (want_child, want_parent):
+                wrong.append(f"{line} (schema says {want_child}--{want_parent})")
+    assert not wrong, f"solid lines whose ends do not match the schema: {wrong}"
+
+
+def test_every_solid_er_line_is_checked_for_cardinality():
+    doc = read_doc()
+    solid = [r for r in er_relations(doc) if r[2] == "solid"]
+    parsed = sum(len(_SOLID_RELATION.findall(d)) for d in er_diagrams(doc))
+    assert parsed == len(solid), "a solid line has a shape the cardinality check cannot read"
 
 
 def test_dotted_er_lines_say_what_they_match_on():
