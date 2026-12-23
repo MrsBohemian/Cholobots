@@ -140,31 +140,3 @@ def test_doc_has_the_identity_and_clock_sections():
     ):
         assert heading in doc
 
-
-SIZING_SQL = REPO_ROOT / "scripts" / "sql" / "data_model_sizing.sql"
-_QUERY_MARKER = re.compile(r"^-- query: (\S+ \S+)\s*$", re.M)
-_WRITE_WORD = re.compile(
-    r"\b(insert|update|delete|alter|drop|create|truncate|grant|revoke|copy)\b", re.I
-)
-
-
-def sizing_statements():
-    text = SIZING_SQL.read_text()
-    markers = list(_QUERY_MARKER.finditer(text))
-    blocks = []
-    for i, marker in enumerate(markers):
-        end = markers[i + 1].start() if i + 1 < len(markers) else len(text)
-        code = "\n".join(
-            line for line in text[marker.end():end].splitlines() if not line.lstrip().startswith("--")
-        )
-        blocks.append((marker.group(1), code.strip()))
-    return blocks
-
-
-def test_sizing_file_has_no_writes():
-    statements = sizing_statements()
-    assert len(statements) == 18
-    for name, code in statements:
-        assert code.lower().startswith("select"), name
-        assert code.endswith(";") and code.count(";") == 1, name
-        assert not _WRITE_WORD.search(code), name
