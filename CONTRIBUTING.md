@@ -72,6 +72,8 @@ The agent pipeline follows the same flow; see
 - `crudo_projects`, `crudo_project_tasks`, `crudo_labor_entries` and `chisme_contacts` are read by
   other bots and by the dashboards in `Cholobots-Mobile`; check every reader before changing what a
   column means.
+- A change to what a stored value means, or a fix for a bug that wrote bad values, says what happens
+  to the rows already in production.
 - Other hazards (listeners that eat replies, sessions, blocking calls, identity, time zones) are in
   [CLAUDE.md](CLAUDE.md).
 

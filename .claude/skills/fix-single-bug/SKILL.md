@@ -59,7 +59,7 @@ If there is **no** implementation plan, follow the systematic debugging process:
 2. **Pattern analysis**: find working examples, compare against references, identify differences
 3. **Hypothesis and testing**: form a single hypothesis, test minimally, verify before continuing
 
-Keep the root `CLAUDE.md` gotchas in mind: several `on_message` listeners consume replies, in-memory sessions never expire, the Supabase client is synchronous, and the attachment gate whitelists commands.
+Keep the root `CLAUDE.md` gotchas in mind: several `on_message` listeners consume replies, in-memory sessions never expire, the Supabase client is synchronous, the attachment gate whitelists commands, and rows the bug already wrote may need repair.
 
 ## Step 4: Implement with tests
 
