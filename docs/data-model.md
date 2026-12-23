@@ -25,6 +25,42 @@ erDiagram
         int hotlist_temperature "anon-writable, -10..100"
         text status
     }
+    chisme_active {
+        uuid id PK
+        uuid contact_id FK
+        int burner_position "Oven burner slot"
+        text active_owner "default Daniel"
+        date next_followup_date
+    }
+    chisme_journals {
+        uuid id PK
+        uuid contact_id FK
+        text journal_type
+        text entry
+        text created_by "Discord username"
+    }
+    chisme_notes {
+        uuid id PK
+        uuid journal_id FK
+        uuid contact_id FK
+        text note_text
+        text created_by "Discord username"
+    }
+    chisme_leads {
+        uuid id PK
+        uuid contact_id FK
+        text raw_notes
+        text status "default unprocessed"
+        text captured_by "Discord username"
+    }
+    chisme_opportunities {
+        uuid id PK
+        uuid lead_id FK
+        uuid contact_id FK
+        text opportunity_name
+        text pipeline_stage
+        text status "default open"
+    }
     chisme_dashboard_contacts }o..|| chisme_contacts : "view of chisme_contacts"
     chisme_active }o--|| chisme_contacts : "contact_id"
     chisme_journals }o--|| chisme_contacts : "contact_id"
@@ -284,7 +320,7 @@ No bot module and no dashboard names these tables. They are kept until #196 and 
 ```mermaid
 erDiagram
     chisme_contacts_zero_value_backup {
-        uuid id PK
+        uuid id "no primary key constraint"
         text name "copy of chisme_contacts rows"
     }
     zz_archive_chisme_communication_queue {

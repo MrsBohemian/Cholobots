@@ -298,17 +298,19 @@ union all select 'metiche_weekly_plans', count(*), null::text from metiche_weekl
 union all select 'vuelta_transport_bids', count(*), null::text from vuelta_transport_bids
 union all select 'vuelta_transport_jobs', count(*), null::text from vuelta_transport_jobs
 union all select 'wtp_estimate_events', count(*), null::text from wtp_estimate_events
+union all select 'users', count(*), null::text from users
 union all select 'zz_archive_chisme_communication_queue', count(*), null::text from zz_archive_chisme_communication_queue;
 
 -- query: DM-23 hidden-notes
--- Non-zero n: journal entries of contacts that customers.html hides (lifetime value missing or <= 0,
+-- Non-zero n: journal entries of contacts that customers.html hides (do not pursue, lifetime value missing or <= 0,
 -- or hotlist temperature outside 0..50), because of the leftover read policy.
 select 'journal entries of hidden contacts' as check_name,
        count(*) as n,
        (array_agg(j.id order by j.id))[1:10]::text as sample
 from chisme_journals j
 join chisme_contacts c on c.id = j.contact_id
-where c.lifetime_value is null
+where c.do_not_pursue is true
+   or c.lifetime_value is null
    or c.lifetime_value <= 0
    or c.hotlist_temperature is null
    or c.hotlist_temperature < 0
