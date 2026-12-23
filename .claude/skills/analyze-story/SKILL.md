@@ -186,6 +186,14 @@ Answer every item in the plan (Architecture section). Each one has burned this c
 8. **Command-name collisions.** Grep every `name=` and `aliases=` across `cholobots.py` and `bots/*.py` for the proposed name and aliases. Unprefixed names exist in several personas (`note`, `update`, `accept`, `lead`, `cancel`, `claim`, `report`, `close`...).
 9. **Errors.** Unexpected errors in commands reach the global `on_command_error` and `bots/errors.py` (persona-voiced reply with a ref code). A new `on_message` listener, or a command that catches its own errors, must use `new_ref`/`log_failure`/`safe_send` from `bots/errors.py` and reply in persona. Say what the user sees when a Supabase call fails mid-flow and whether the session survives.
 10. **Cross-bot contracts.** If the change touches a shared table (`crudo_projects`, `crudo_project_tasks`, `crudo_labor_entries`, `chisme_contacts`) or a table the dashboards read, list the other readers and confirm they still work.
+11. **Existing data.** The local seed is fictitious, so a gap in production data shows up only after go-live. For every table, column or stored value whose shape or meaning the story changes, answer:
+    - **Backfill.** Do existing rows need a value, a conversion or de-duplication (for example phones stored before normalisation, #17)? Will a new `NOT NULL`, `CHECK` or unique constraint reject rows already there? Backfills that are pure SQL go in the migration file; ones that need Python logic get their own script and task.
+    - **Legacy stores.** Does the story move data out of SQLite (`insert_metiche_checkin`), Crudobot's local JSON report files, or Obi Juan's in-memory fallback? Say whether the old data is carried over, and how, or explicitly abandoned.
+    - **In-flight state.** What happens to a session or a half-finished row (an open `!mtoday` session, a receipt preview, a project mid-closeout) when the deploy lands?
+    - **Deploy order and rollback.** Must the migration go live before the bot code, after it, or in two steps (add, backfill, switch readers, then drop)? Does the running bot keep working against the new schema until it redeploys, and do the `mobile/` dashboards? How is the change undone?
+    - **Sizing against real data.** If the answer depends on what production holds, plan a read-only query against the hosted project, run in a session Jon supervises (`docs/database-migrations.md` section 6), and a `## Gate` task for any live backfill.
+
+    Write "n/a: no stored data changes shape or meaning" when that is true.
 
 ## Step 6: Determine which tests are needed
 
@@ -257,11 +265,12 @@ Common ordering:
 
 1. **Pure helper + unit tests** (parsing, formatting, arithmetic), possibly extracted to an importable module
 2. **Schema change** (a migration file under `supabase/migrations/`, per hazard 6)
-3. **Data access** (the module's Supabase helper, offloaded per hazard 4)
-4. **Command / flow** (registration, prompts with timeouts, listener guards, attachment-gate entry)
-5. **Help text** (`!<persona>`, `!cholobots`)
-6. **Dashboard** (`mobile/` page), if any
-7. **Documentation** (README, CLAUDE.md)
+3. **Data migration / backfill** (SQL in the migration, or a script with its own tests, per hazard 11; a live run is a `## Gate` task)
+4. **Data access** (the module's Supabase helper, offloaded per hazard 4)
+5. **Command / flow** (registration, prompts with timeouts, listener guards, attachment-gate entry)
+6. **Help text** (`!<persona>`, `!cholobots`)
+7. **Dashboard** (`mobile/` page), if any
+8. **Documentation** (README, CLAUDE.md)
 
 Only create tasks for work that actually needs doing.
 

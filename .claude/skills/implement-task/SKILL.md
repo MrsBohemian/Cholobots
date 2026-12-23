@@ -83,7 +83,7 @@ A task gated on something outside this branch (a live step, a human, or another 
 
 ## Step 3: Implement the task
 
-**If the task changes a command or reply**, keep the persona's Spanglish voice and update its `!<persona>` help text in the same task when the plan says so. Apply the hazard checklist the plan copied in (listeners, attachment gate, session state, `wait_for` timeouts, blocking I/O via `asyncio.to_thread`, identity, timezone, table/column names, command-name collisions).
+**If the task changes a command or reply**, keep the persona's Spanglish voice and update its `!<persona>` help text in the same task when the plan says so. Apply the hazard checklist the plan copied in (listeners, attachment gate, session state, `wait_for` timeouts, blocking I/O via `asyncio.to_thread`, identity, timezone, table/column names, command-name collisions, existing-data backfills).
 
 1. **If the task description contains a detailed implementation plan**, skip investigation. Read only the files listed in the plan, then go straight to TDD.
 2. **If there is no plan**, investigate the codebase as needed.

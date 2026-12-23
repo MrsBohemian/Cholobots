@@ -103,7 +103,9 @@ If either applies, skip to **Step 7b**.
 
 ### 3e. Apply the Cholobots hazard checklist
 
-Go through the ten items in `.claude/skills/analyze-story/SKILL.md` Step 5e (listeners, attachment gate, in-memory sessions, blocking I/O, identity and time, tables and columns, help text, command-name collisions, errors, cross-bot contracts). Each one is either part of the root cause, a constraint on the fix, or "n/a". A fix that adds a prompt, a listener branch or a Supabase call must not introduce a new instance of these hazards.
+Go through the eleven items in `.claude/skills/analyze-story/SKILL.md` Step 5e (listeners, attachment gate, in-memory sessions, blocking I/O, identity and time, tables and columns, help text, command-name collisions, errors, cross-bot contracts, existing data). Each one is either part of the root cause, a constraint on the fix, or "n/a". A fix that adds a prompt, a listener branch or a Supabase call must not introduce a new instance of these hazards.
+
+Existing data matters most for bugs: a bug that wrote bad values (duplicates, wrong formats, expiring links, double claims) has usually left them in production. Say whether the fix also repairs those rows, and if so plan the repair as in hazard 11 (backfill in the migration or a script, a read-only sizing query in a session Jon supervises, a live run only after his go); if not, say why the rows can stay.
 
 ### 3f. Gather implementation context
 
