@@ -7,14 +7,14 @@
 -- Person labels (worker, calendar_key, ...) are the one exception, in query DM-01.
 
 -- query: DM-04 oven-mismatch-projects
--- Non-zero n: customers with an active job but no Oven (chisme_active) row.
-select 'active job without oven row' as check_name,
+-- Non-zero n: customers with an open job (any status but completed, so closeout too) but no Oven (chisme_active) row.
+select 'open job without oven row' as check_name,
        count(*) as n,
        (array_agg(c.id order by c.id))[1:10]::text as sample
 from (
     select distinct p.contact_id as id
     from crudo_projects p
-    where p.status = 'active'
+    where p.status is distinct from 'completed'
       and p.contact_id is not null
       and not exists (select 1 from chisme_active a where a.contact_id = p.contact_id)
 ) c;
@@ -68,13 +68,14 @@ where coalesce(t.actual_minutes, 0) <> coalesce(
     (select sum(l.actual_minutes) from crudo_labor_entries l where l.task_id = t.id), 0);
 
 -- query: DM-18 duplicate-task-order
--- Non-zero n: (project, task_order) pairs used by more than one task.
+-- Non-zero n: (project, task_order) pairs used by more than one task (tasks with no order are ignored).
 select 'duplicate (project_id, task_order)' as check_name,
        count(*) as n,
        (array_agg(d.project_id order by d.project_id))[1:10]::text as sample
 from (
     select project_id, task_order
     from crudo_project_tasks
+    where task_order is not null
     group by project_id, task_order
     having count(*) > 1
 ) d;
@@ -302,19 +303,39 @@ union all select 'users', count(*), null::text from users
 union all select 'zz_archive_chisme_communication_queue', count(*), null::text from zz_archive_chisme_communication_queue;
 
 -- query: DM-23 hidden-notes
--- Non-zero n: journal entries of contacts that customers.html hides (do not pursue, lifetime value missing or <= 0,
--- or hotlist temperature outside 0..50), because of the leftover read policy.
+-- Non-zero n: journal entries and note rows of contacts that customers.html hides (do not pursue, lifetime value
+-- missing or <= 0, or hotlist temperature outside 0..50), because of the leftover read policy.
+-- Notes are counted through journal_id, the way customers.html reads them.
 select 'journal entries of hidden contacts' as check_name,
        count(*) as n,
        (array_agg(j.id order by j.id))[1:10]::text as sample
 from chisme_journals j
-join chisme_contacts c on c.id = j.contact_id
-where c.do_not_pursue is true
-   or c.lifetime_value is null
-   or c.lifetime_value <= 0
-   or c.hotlist_temperature is null
-   or c.hotlist_temperature < 0
-   or c.hotlist_temperature > 50;
+join (
+    select c.id
+    from chisme_contacts c
+    where c.do_not_pursue is true
+       or c.lifetime_value is null
+       or c.lifetime_value <= 0
+       or c.hotlist_temperature is null
+       or c.hotlist_temperature < 0
+       or c.hotlist_temperature > 50
+) h on h.id = j.contact_id
+union all
+select 'note rows of hidden contacts (via journal_id)',
+       count(*),
+       (array_agg(nt.id order by nt.id))[1:10]::text
+from chisme_notes nt
+join chisme_journals j on j.id = nt.journal_id
+join (
+    select c.id
+    from chisme_contacts c
+    where c.do_not_pursue is true
+       or c.lifetime_value is null
+       or c.lifetime_value <= 0
+       or c.hotlist_temperature is null
+       or c.hotlist_temperature < 0
+       or c.hotlist_temperature > 50
+) h on h.id = j.contact_id;
 
 -- query: DM-11 timestamp-skew
 -- Labor started in the future (naive and aware clocks mixed), and the created_at range of each Crudo table.

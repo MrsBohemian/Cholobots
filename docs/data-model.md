@@ -6,7 +6,7 @@ One picture of the data the bots and the phone dashboards keep in Supabase: what
 
 ## How to read the diagrams
 
-- **Solid line**: a real foreign key. `}o--||` is a required parent, `}o--o|` an optional one.
+- **Solid line**: a real foreign key. `}o--||` is a required parent, `}o--o|` an optional (nullable) one, and `|o--o|` an optional parent whose child column is also unique (at most one child row per parent).
 - **Dotted line**: rows matched by free text, a column with no foreign key, or a different id type. The label names the column and its type.
 - Each entity lists its primary key (`PK`), its foreign key columns (`FK`), and the columns other modules match on. It does not list every column: `chisme_contacts` alone has 40.
 - An entity drawn with no columns is a stub that belongs to another section; its columns are listed where it is defined.
@@ -43,6 +43,7 @@ erDiagram
         uuid id PK
         uuid journal_id FK
         uuid contact_id FK
+        uuid source_lead_id FK
         text note_text
         text created_by "Discord username"
     }
@@ -62,9 +63,9 @@ erDiagram
         text status "default open"
     }
     chisme_dashboard_contacts }o..|| chisme_contacts : "view of chisme_contacts"
-    chisme_active }o--|| chisme_contacts : "contact_id"
-    chisme_journals }o--|| chisme_contacts : "contact_id"
-    chisme_notes }o--|| chisme_contacts : "contact_id"
+    chisme_active |o--o| chisme_contacts : "contact_id"
+    chisme_journals |o--o| chisme_contacts : "contact_id"
+    chisme_notes }o--o| chisme_contacts : "contact_id"
     chisme_notes }o--o| chisme_journals : "journal_id"
     chisme_notes }o--o| chisme_leads : "source_lead_id"
     chisme_leads }o--o| chisme_contacts : "contact_id"
@@ -309,8 +310,8 @@ erDiagram
         uuid user_id FK
         text role
     }
-    company_members }o--|| companies : "company_id"
-    company_members }o--|| users : "user_id"
+    company_members }o--o| companies : "company_id"
+    company_members }o--o| users : "user_id"
 ```
 
 ## Unreferenced by bots and dashboards (#196)
