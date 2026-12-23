@@ -190,4 +190,4 @@ Access, the branch and pull-request flow, database changes, the command checklis
 - `.claude/` — Claude Code skills, agents and shared includes for the agent pipeline
 - `CLAUDE.md` — architecture notes for people and coding agents; `AGENTS.md` is a symlink to it
 - `CONTRIBUTING.md` — how changes get to `main`
-- `docs/` — assessments and design notes; `Cholobots_48_Hour_Development_Plan.md` is the current roadmap
+- `docs/` — assessments and design notes; [docs/data-model.md](docs/data-model.md) maps the tables, stores and identities; `Cholobots_48_Hour_Development_Plan.md` is the current roadmap
