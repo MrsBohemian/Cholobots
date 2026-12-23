@@ -389,3 +389,142 @@ erDiagram
     cholo_job_steps }o--|| cholo_job_builds : "job_id"
     cholo_job_steps }o--o| cholo_build_steps : "template_step_id"
 ```
+
+## Stores and who uses them
+
+Supabase is not the only place data lives. The flowchart shows which bot or page reads and writes which store. Supabase nodes stand for the sections above, not for single tables. Dotted boxes are stores that are being removed or that vanish on restart.
+
+```mermaid
+flowchart LR
+    subgraph Bots
+        metiche[Metichebot]
+        chisme[Chismebot]
+        guarda[Guardabot]
+        crudo[Crudobot]
+        obi[Obi Juan]
+        vuelta[Vueltabot]
+        legacy[db/database.py]
+    end
+    subgraph Dashboards["mobile/ pages"]
+        customers[customers.html]
+        loadbar[loadbar.html]
+        jobcost[jobcost.html]
+        money[money.html]
+        time[time.html]
+        inventory[inventory.html]
+        index[index.html]
+    end
+    subgraph Supabase
+        sbCustomers[(Customers)]
+        sbJobs[(Jobs and job costing)]
+        sbDay[(Day planning and time)]
+        sbInventory[(Inventory)]
+        sbQuests[(Subcontractor quests)]
+        sbMarket[(Marketplace)]
+        bucket[(vuelta-photos bucket)]
+    end
+    subgraph Elsewhere["Not in Supabase"]
+        sqlite[("SQLite GUARDABOT_DB<br/>being removed: #410")]
+        json[("Crudobot JSON files<br/>being removed: #411")]
+        memory["Obi Juan memory fallback"]
+        sessions["Session dicts"]
+        push["DATA_SERVICE_URL push"]
+    end
+
+    chisme -- "reads/writes" --> sbCustomers
+    crudo -- "reads" --> sbCustomers
+    metiche -- "reads" --> sbCustomers
+    crudo -- "reads/writes" --> sbJobs
+    metiche -- "reads, inserts labor entries" --> sbJobs
+    metiche -- "reads/writes" --> sbDay
+    guarda -- "reads/writes" --> sbInventory
+    obi -- "reads/writes" --> sbQuests
+    vuelta -- "reads/writes" --> sbMarket
+    vuelta -- "writes" --> bucket
+    legacy -- "writes metiche_checkins" --> sqlite
+    metiche -- "calls" --> legacy
+    crudo -- "reads/writes" --> json
+    obi -- "reads/writes when client is None" --> memory
+    chisme -- "reads/writes" --> sessions
+    crudo -- "reads/writes" --> sessions
+    metiche -- "reads/writes" --> sessions
+    metiche -- "writes" --> push
+    crudo -- "reads" --> push
+
+    customers -- "reads, updates, deletes" --> sbCustomers
+    customers -- "reads" --> sbJobs
+    loadbar -- "reads" --> sbCustomers
+    loadbar -- "reads" --> sbDay
+    jobcost -- "reads" --> sbJobs
+    jobcost -- "reads" --> sbCustomers
+    jobcost -- "reads" --> sbQuests
+    money -- "reads" --> sbDay
+    time -- "reads" --> sbDay
+    inventory -- "reads" --> sbInventory
+```
+
+`index.html` reads no table. What each page reads:
+
+- `customers.html`: `crudo_projects`, `chisme_dashboard_contacts` (reads and updates), `crudo_project_tasks`, `chisme_active` (reads and deletes), `chisme_journals`, `chisme_notes`.
+- `loadbar.html`: `daily_tasks`, `chisme_active`, `chisme_dashboard_contacts`, `metiche_project_tasks`.
+- `jobcost.html`: `crudo_projects`, `chisme_contacts`, `crudo_material_transactions`, `crudo_labor_entries`, `crudo_project_tasks`, `obijuan_quest_assignments`.
+- `money.html`: `metiche_weekly`, `metiche_important_items`.
+- `time.html`: `metiche_weekly`.
+- `inventory.html`: `garage_zones`, `inventory_items`.
+
+### Stores outside Supabase
+
+- **SQLite file** (`GUARDABOT_DB`, default `guardabot.db`, `db/database.py`): only `metiche_checkins` is live. Metichebot writes it (`bots/metichebot.py` around `:2600`, `:2912`, `:3355`, calls to `insert_metiche_checkin`) and nothing reads it. `guard_events`, `metiche_logs`, `crudo_reports` and a SQLite `metiche_weekly` are created at startup (`db/database.py:26-119`) but are dead. Being removed: #410 under epic #412. Heaven decided on 2026-12-14 to back the history up (#409), not migrate it.
+- **Crudobot JSON files** (`bots/crudobot.py:128-130`): `crudo_job_costing.json` is read and never written. `crudo_narrative_data.json` and `crudo_estimate_history.json` are append logs rewritten whole. Being removed: #411 under epic #412.
+- **Obi Juan memory** (`bots/obijuan.py:163-169`): `QUESTS`, `QUEST_NOTES` and `QUEST_UPDATES` are a fallback used when the Supabase client is `None` or a write returns no rows. `SITE_VISITS` (`:169`, written at `:801`) is never persisted.
+- **Session dicts**, all lost on restart:
+  - Chismebot's six `*_sessions` dicts, keyed by user id (`bots/chismebot.py:40-45`).
+  - Crudobot's `receipt_parse_sessions`, keyed by (channel, author), expiring after `RECEIPT_SESSION_TTL` of 10 minutes (`bots/crudobot.py:43`, `:44`).
+  - Metichebot's `active_time_sessions`, keyed by channel only (`bots/metichebot.py:160`), so two people in one channel share one session.
+  - Metichebot's `mdice_waiting`, keyed by (channel, user), expiring after `MDICE_REASON_TTL` of 10 minutes (`:2497`, `:1447`).
+- **`DATA_SERVICE_URL` push**: Metichebot posts raw time to `<DATA_SERVICE_URL>/tasks` (`bots/metichebot.py:1947`) and Crudobot reads it back (`bots/crudobot.py:134`, `:245`). With the variable unset both do nothing.
+
+## How a person is identified
+
+The same person is stored in several forms depending on the table. `DISCORD_USER_TO_PERSON` (`bots/metichebot.py:122`) maps four Discord ids to names; anyone else becomes `UNKNOWN:<id>` (`:132`).
+
+| Form | Example | Where it is stored |
+|---|---|---|
+| Person name, or `UNKNOWN:<id>` | `Heaven`, `UNKNOWN:123` | `crudo_labor_entries.worker`, `metiche_ping_schedules.person`, `metiche_ping_preferences.user_id` (`:3659`), `metiche_important_items.person`, `metiche_reprogramming_logs.person`. The fallback session uses `Unassigned` (`:2564`). |
+| Calendar key | `heaven`, `daniel`, `handley_man`, `unknown:<id>` | `daily_tasks.user_id` and `.calendar_key` (`:474-475`, `calendar_key_for_person`) |
+| Lowercased person name | `heaven` | `metiche_routines.user_id` (`:1183`) |
+| Discord id as text | `"123456789"` | `metiche_ping_schedules.user_id`, `metiche_reprogramming_logs.discord_user_id`, `material_events.discord_user_id`, Obi Juan `worker_id`, `author_id` and `obijuan_timecards.discord_user_id`, Vueltabot `*_discord_id` |
+| Discord id as bigint | `123456789` | `obijuan_quests.accepted_by_user_id` (`bots/obijuan.py:715`) |
+| Username from `str(ctx.author)` | `heaven#0` | `chisme_notes.created_by`, `chisme_leads.captured_by`, `metiche_weekly.discord_user`, `metiche_important_items.discord_user`, `metiche_wakeups.set_by` |
+| Display name | `Daniel` | Obi Juan `worker_name` (payouts match on it, `bots/obijuan.py:370-384`), `accepted_by_name`, `author_name`, `owner_name`, `obijuan_timecards.person` |
+| Hardcoded default `'Daniel'` | `Daniel` | `metiche_wakeups.person`, `chisme_active.active_owner` |
+| `users.discord_user_id` | none | Groundwork, written by no bot |
+
+## How a customer and a job are identified
+
+| Concept | Key used | Where |
+|---|---|---|
+| Customer | `chisme_contacts.id` (uuid) | `chisme_*` tables, `crudo_projects.contact_id`, `metiche_project_tasks` |
+| Customer | `customer_name` text | `obijuan_quests` |
+| Customer | `customer` text | `obijuan_timecards` |
+| Customer | none | Guardabot and Vueltabot keep no customer |
+| Job | `crudo_projects.id` (uuid), the real job key | `crudo_project_tasks`, `crudo_labor_entries`, `crudo_material_transactions` |
+| Job | `project_name` text | `metiche_project_tasks.project_name` |
+| Job | `quest_id` slug | `obijuan_quests` |
+| Job | `project` text | `obijuan_timecards` |
+| Job | `job` text, never written | `material_events.job` |
+| Job | blob | `metiche_weekly.jobs_json` |
+
+## Clocks and timestamp columns
+
+Each module has its own clock, so the same kind of column holds different kinds of time.
+
+| Module and function | Kind | Columns it feeds |
+|---|---|---|
+| Chismebot `now_iso()` (`bots/chismebot.py:69`) | naive local | every `chisme_*` `updated_at`, `chisme_leads.captured_at` |
+| Crudobot `now_iso()` (`bots/crudobot.py:150`) | naive local | `crudo_projects` started, completed, invoice sent, paid, follow-up and `updated_at`; `crudo_project_tasks.completed_at` |
+| `db.database` `now_iso()` (`db/database.py:15`) | naive local, seconds | `metiche_weekly.ts` (a text column); `crudo_project_tasks.completed_at` when Metichebot completes a task |
+| Metichebot `local_now()` (`bots/metichebot.py:105`) | aware `America/Chicago` | `crudo_labor_entries.started_at` and `ended_at`, `metiche_ping_schedules.next_ping_at`. It also feeds `timestamp without time zone` columns, which drop the offset: `metiche_wakeups.wake_time` and `sent_at`, `metiche_ping_schedules.updated_at`. |
+| Guardabot `now_iso()` (`bots/guardabot.py:27`) | naive local | `inventory_items.updated_at`, `garage_zones.updated_at` (both without time zone). `material_events.ts` uses the database default. |
+| Obi Juan `now_iso()` (`bots/obijuan.py:172`) | aware UTC | Obi Juan `created_at`/`updated_at` columns. Timecards use aware Chicago time (`:531`, `:564`). |
+| `bots/clock.py` `today()` | Chicago date | `note_date`, `transaction_date` |

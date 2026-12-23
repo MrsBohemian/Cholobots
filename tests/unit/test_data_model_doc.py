@@ -122,3 +122,20 @@ def test_doc_links_resolve():
         if not (DOC_PATH.parent / target.split("#")[0]).exists():
             broken.append(target)
     assert not broken, f"relative links that do not resolve: {broken}"
+
+
+def test_doc_marks_legacy_stores_with_their_removal_story():
+    doc = read_doc()
+    stores = doc.split("## Stores and who uses them", 1)[1].split("## How a person is identified", 1)[0]
+    assert "#410" in stores and "#411" in stores
+
+
+def test_doc_has_the_identity_and_clock_sections():
+    doc = read_doc()
+    for heading in (
+        "## Stores and who uses them",
+        "## How a person is identified",
+        "## How a customer and a job are identified",
+        "## Clocks and timestamp columns",
+    ):
+        assert heading in doc
