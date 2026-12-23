@@ -28,7 +28,7 @@ Everything the change needs, not only DDL: tables, columns, indexes, constraints
 - New tables enable RLS explicitly (section 2).
 - For a shared table (`crudo_projects`, `crudo_project_tasks`, `crudo_labor_entries`, `chisme_contacts`) or any table the dashboards read, the PR lists every reader (bots and `../Cholobots-Mobile` pages) and confirms they still work.
 - A destructive change (drop, rename, type change) says how existing rows survive.
-- A new constraint, or a column whose meaning changes, says how existing rows are backfilled or why none need it.
+- A new constraint, or a column whose meaning changes, says how existing rows are backfilled or why none need it, and a test runs the backfill against rows of the old shape.
 - No production data in the file.
 
 ## 4. Local loop

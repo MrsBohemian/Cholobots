@@ -105,7 +105,7 @@ If either applies, skip to **Step 7b**.
 
 Go through the eleven items in `.claude/skills/analyze-story/SKILL.md` Step 5e (listeners, attachment gate, in-memory sessions, blocking I/O, identity and time, tables and columns, help text, command-name collisions, errors, cross-bot contracts, existing data). Each one is either part of the root cause, a constraint on the fix, or "n/a". A fix that adds a prompt, a listener branch or a Supabase call must not introduce a new instance of these hazards.
 
-Existing data matters most for bugs: a bug that wrote bad values (duplicates, wrong formats, expiring links, double claims) has usually left them in production. Say whether the fix also repairs those rows, and if so plan the repair as in hazard 11 (backfill in the migration or a script, a read-only sizing query in a session Jon supervises, a live run only after his go); if not, say why the rows can stay.
+Existing data matters most for bugs: a bug that wrote bad values (duplicates, wrong formats, expiring links, double claims) has usually left them in production. Say whether the fix also repairs those rows (the backfill and its test against old-shape rows, as in hazard 11) or why the rows can stay. If that depends on what production holds, ask the user rather than guess. If the repair needs a live step after merge (a script run with Jon's go), the plan's `**Closes on merge:**` line is `not eligible: <the live repair>`.
 
 ### 3f. Gather implementation context
 
@@ -161,7 +161,7 @@ Every section is required. Prerequisites comes first; never put a sequencing con
 
 ### Hazards
 
-[One line per relevant item from the hazard checklist: how the fix handles it. Omit items that are n/a.]
+[One line per relevant item from the hazard checklist: how the fix handles it. Omit items that are n/a, except existing data: always say whether rows the bug wrote are repaired or why they can stay.]
 
 ### What Does NOT Need to Change
 
