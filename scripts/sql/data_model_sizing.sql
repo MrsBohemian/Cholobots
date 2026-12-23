@@ -175,24 +175,84 @@ from inventory_items i
 where not exists (select 1 from garage_zones z where upper(z.cell) = upper(i.location));
 
 -- query: DM-12 status-vocabulary
--- Every status value in use, by table, with counts.
-select 'crudo_projects.status=' || coalesce(status, '(null)') as check_name, count(*) as n, null::text as sample
-from crudo_projects group by status
-union all
-select 'crudo_project_tasks.status=' || coalesce(status, '(null)'), count(*), null::text
-from crudo_project_tasks group by status
-union all
-select 'chisme_contacts.status=' || coalesce(status, '(null)'), count(*), null::text
+-- Every status value in use, by table, with counts, for each table with a status column in the migrations.
+select 'chisme_contacts.status=' || coalesce(status, '(null)') as check_name, count(*) as n, null::text as sample
 from chisme_contacts group by status
+union all
+select 'chisme_contacts_zero_value_backup.status=' || coalesce(status, '(null)'), count(*), null::text
+from chisme_contacts_zero_value_backup group by status
 union all
 select 'chisme_leads.status=' || coalesce(status, '(null)'), count(*), null::text
 from chisme_leads group by status
 union all
+select 'chisme_opportunities.status=' || coalesce(status, '(null)'), count(*), null::text
+from chisme_opportunities group by status
+union all
+select 'cholo_job_steps.status=' || coalesce(status, '(null)'), count(*), null::text
+from cholo_job_steps group by status
+union all
+select 'cholobots_visitors.status=' || coalesce(status, '(null)'), count(*), null::text
+from cholobots_visitors group by status
+union all
+select 'crudo_project_tasks.status=' || coalesce(status, '(null)'), count(*), null::text
+from crudo_project_tasks group by status
+union all
+select 'crudo_projects.status=' || coalesce(status, '(null)'), count(*), null::text
+from crudo_projects group by status
+union all
+select 'crudobot_jobs.status=' || coalesce(status, '(null)'), count(*), null::text
+from crudobot_jobs group by status
+union all
+select 'metiche_important_items.status=' || coalesce(status, '(null)'), count(*), null::text
+from metiche_important_items group by status
+union all
+select 'metiche_ping_schedules.status=' || coalesce(status, '(null)'), count(*), null::text
+from metiche_ping_schedules group by status
+union all
+select 'metiche_reprogramming_logs.status=' || coalesce(status, '(null)'), count(*), null::text
+from metiche_reprogramming_logs group by status
+union all
+select 'metiche_time_sessions.status=' || coalesce(status, '(null)'), count(*), null::text
+from metiche_time_sessions group by status
+union all
+select 'metiche_wakeups.status=' || coalesce(status, '(null)'), count(*), null::text
+from metiche_wakeups group by status
+union all
+select 'obijuan_quest_assignments.status=' || coalesce(status, '(null)'), count(*), null::text
+from obijuan_quest_assignments group by status
+union all
 select 'obijuan_quests.status=' || coalesce(status, '(null)'), count(*), null::text
 from obijuan_quests group by status
 union all
-select 'obijuan_quest_assignments.status=' || coalesce(status, '(null)'), count(*), null::text
-from obijuan_quest_assignments group by status;
+select 'obijuan_timecards.status=' || coalesce(status, '(null)'), count(*), null::text
+from obijuan_timecards group by status
+union all
+select 'transport_gigs.status=' || coalesce(status, '(null)'), count(*), null::text
+from transport_gigs group by status
+union all
+select 'vuelta_interests.status=' || coalesce(status, '(null)'), count(*), null::text
+from vuelta_interests group by status
+union all
+select 'vuelta_items.status=' || coalesce(status, '(null)'), count(*), null::text
+from vuelta_items group by status
+union all
+select 'vuelta_routes.status=' || coalesce(status, '(null)'), count(*), null::text
+from vuelta_routes group by status
+union all
+select 'vuelta_transactions.status=' || coalesce(status, '(null)'), count(*), null::text
+from vuelta_transactions group by status
+union all
+select 'vuelta_transport_bids.status=' || coalesce(status, '(null)'), count(*), null::text
+from vuelta_transport_bids group by status
+union all
+select 'vuelta_transport_jobs.status=' || coalesce(status, '(null)'), count(*), null::text
+from vuelta_transport_jobs group by status
+union all
+select 'wtp_estimate_events.status=' || coalesce(status, '(null)'), count(*), null::text
+from wtp_estimate_events group by status
+union all
+select 'zz_archive_chisme_communication_queue.status=' || coalesce(status, '(null)'), count(*), null::text
+from zz_archive_chisme_communication_queue group by status;
 
 -- query: DM-13 receipts-without-items
 -- Non-zero n: material receipts with no line items.
@@ -271,4 +331,10 @@ select 'crudo_labor_entries created_at ' || coalesce(min(created_at)::text, '-')
 from crudo_labor_entries
 union all
 select 'crudo_material_transactions created_at ' || coalesce(min(created_at)::text, '-') || ' .. ' || coalesce(max(created_at)::text, '-'), count(*), null::text
-from crudo_material_transactions;
+from crudo_material_transactions
+union all
+select 'crudo_material_transaction_items created_at ' || coalesce(min(created_at)::text, '-') || ' .. ' || coalesce(max(created_at)::text, '-'), count(*), null::text
+from crudo_material_transaction_items
+union all
+select 'crudo_project_materials created_at ' || coalesce(min(created_at)::text, '-') || ' .. ' || coalesce(max(created_at)::text, '-'), count(*), null::text
+from crudo_project_materials;
